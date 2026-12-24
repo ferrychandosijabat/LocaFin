@@ -11,13 +11,11 @@ import {
   Moon,
   MoreHorizontal,
   PieChart,
-  ShieldCheck,
   Sparkles,
   Sun,
   Tag,
   UploadCloud,
   Wallet,
-  Wifi,
   WifiOff,
   X,
   Zap,
@@ -225,7 +223,7 @@ function AppShell() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-teal-800">
               <Lock className="h-6 w-6" />
-              <h1 className="text-xl font-bold text-slate-900">LokaFin v2 Lock</h1>
+              <h1 className="text-xl font-bold text-slate-900">LocaFin</h1>
             </div>
             <button
               type="button"
@@ -278,7 +276,7 @@ function AppShell() {
             type="submit"
             className="w-full rounded-lg bg-teal-700 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
           >
-            Buka LokaFin
+            Buka LocaFin
           </button>
         </form>
       </div>
@@ -305,9 +303,9 @@ function AppShell() {
             </div>
             <div>
               <h1 className="text-base font-bold leading-tight text-slate-900">
-                LokaFin v2
+                LocaFin
               </h1>
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
+              {(!isOnline || queueCount > 0) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -315,35 +313,17 @@ function AppShell() {
                   }}
                   title={
                     isOnline
-                      ? queueCount > 0
-                        ? "Klik untuk menyinkronkan antrean offline"
-                        : "Terhubung ke server LokaFin"
+                      ? "Klik untuk menyinkronkan antrean offline"
                       : "Mode offline: mutasi baru masuk antrean lokal"
                   }
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                    isOnline && queueCount === 0
-                      ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                      : "border-amber-300 bg-amber-100 text-amber-900"
-                  }`}
+                  className="mt-0.5 inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900"
                 >
-                  {isOnline ? (
-                    <Wifi className="h-3 w-3 shrink-0" />
-                  ) : (
-                    <WifiOff className="h-3 w-3 shrink-0" />
-                  )}
+                  <WifiOff className="h-3 w-3 shrink-0" />
                   <span>
-                    {queueCount > 0
-                      ? `Offline Queue (${queueCount})`
-                      : isOnline
-                      ? "LAN/Tailscale Terhubung"
-                      : "Offline Queue"}
+                    {queueCount > 0 ? `Offline Queue (${queueCount})` : "Offline Queue"}
                   </span>
                 </button>
-                <span className="hidden items-center gap-1 text-emerald-700 sm:inline-flex">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>SQLite WAL · Zero Cloud Fee</span>
-                </span>
-              </div>
+              )}
             </div>
           </div>
 
