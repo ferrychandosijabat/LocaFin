@@ -38,8 +38,14 @@
 }
 
 /* Dark mode overrides for existing Light-Mode Tailwind utility classes */
-.dark .bg-white {
+.dark .bg-white,
+.dark .bg-white\/95,
+.dark .bg-white\/90 {
   background-color: #111827 !important;
+}
+
+.dark .ring-white {
+  --tw-ring-color: #111827 !important;
 }
 
 .dark .bg-slate-50 {
@@ -58,7 +64,8 @@
   background-color: #020617 !important;
 }
 
-.dark .bg-teal-50 {
+.dark .bg-teal-50,
+.dark .bg-teal-50\/70 {
   background-color: rgba(15, 118, 110, 0.2) !important;
 }
 
@@ -82,6 +89,7 @@
   background-color: rgba(5, 150, 105, 0.3) !important;
 }
 
+.dark .bg-amber-50,
 .dark .bg-amber-100 {
   background-color: rgba(217, 119, 6, 0.28) !important;
 }

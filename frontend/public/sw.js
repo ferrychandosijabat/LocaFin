@@ -1,4 +1,4 @@
-const CACHE_NAME = "lokafin-v2-1-shell";
+const CACHE_NAME = "locafin-v2-2-shell";
 const SHELL_URLS = [
   "/",
   "/index.html",
@@ -44,10 +44,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // SPA navigation: network-first, fallback to cached app shell when offline
+  // SPA navigation: network-first (no-store), fallback to cached app shell when offline
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: "no-store" })
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
