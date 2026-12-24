@@ -33,7 +33,7 @@ import { confirmIfDirty } from "../lib/useFormDraft";
 
 const WALLET_CREATE_DRAFT_KEY = "lokafin_draft_wallet_create";
 
-export const CategoriesWallets: React.FC = () => {
+export const CategoriesWallets: React.FC<{ accountId?: number | null }> = ({ accountId }) => {
   const { isDark } = useTheme();
   const [reviewMode] = useReviewMode();
   const [wallets, setWallets] = useState<WalletBalance[]>([]);
@@ -100,10 +100,14 @@ export const CategoriesWallets: React.FC = () => {
   const loadAll = async () => {
     setError(null);
     try {
+      const qs =
+        accountId !== undefined && accountId !== null
+          ? `?account_id=${encodeURIComponent(String(accountId))}`
+          : "";
       const wRes = await apiFetch<{
         items: WalletBalance[];
         total_combined_balance: number;
-      }>("/api/wallets");
+      }>(`/api/wallets${qs}`);
       setWallets(wRes.items);
       setTotalCombined(wRes.total_combined_balance);
     } catch (e) {
@@ -133,8 +137,10 @@ export const CategoriesWallets: React.FC = () => {
   };
 
   useEffect(() => {
+    setSelectedWalletName(null);
     loadAll();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId]);
 
   useEffect(() => {
     if (reviewMode && editorMode === "closed") {
@@ -209,7 +215,9 @@ export const CategoriesWallets: React.FC = () => {
           setError("Nama dompet wajib diisi.");
           return;
         }
-        await createWallet(wName.trim(), parseFloat(wInitBal) || 0, normalizedHex, wIcon);
+        await createWallet(wName.trim(), parseFloat(wInitBal) || 0, normalizedHex, wIcon, {
+          account_id: accountId || 1,
+        });
         try {
           localStorage.removeItem(WALLET_CREATE_DRAFT_KEY);
         } catch {

@@ -190,8 +190,9 @@ def get_dashboard(
     granularity: str = Query(default="auto"),
     start_dt: str | None = Query(default=None),
     end_dt: str | None = Query(default=None),
+    account_id: int | None = Query(default=None),
 ) -> dict[str, Any]:
-    all_tx = fetch_transactions()
+    all_tx = fetch_transactions(account_id=account_id)
     if all_tx:
         latest_date = date.fromisoformat(str(all_tx[0]["timestamp"])[:10])
         anchor_date = max(date.today(), latest_date)
@@ -199,11 +200,15 @@ def get_dashboard(
         anchor_date = date.today()
 
     s_dt, e_dt = _resolve_period(period, anchor_date, start_dt, end_dt)
-    filtered_tx = fetch_transactions(start_dt=s_dt, end_dt=e_dt, wallet=wallet)
+    filtered_tx = fetch_transactions(
+        start_dt=s_dt, end_dt=e_dt, wallet=wallet, account_id=account_id
+    )
     summary = get_cashflow_summary(filtered_tx, wallet_filter=wallet)
     ts_df = get_time_series_cashflow(filtered_tx, granularity=granularity, wallet_filter=wallet)
     cat_df = get_expense_by_category(filtered_tx, wallet_filter=wallet)
-    wallet_balances, total_combined = get_wallet_balances(active_only=True)
+    wallet_balances, total_combined = get_wallet_balances(
+        active_only=True, account_id=account_id
+    )
 
     active_month = month_key or anchor_date.strftime("%Y-%m")
     budget_status = get_monthly_budget_status(active_month)
@@ -386,6 +391,7 @@ def list_transactions(
     tx_type: str | None = None,
     category: str | None = None,
     search_memo: str | None = None,
+    account_id: int | None = None,
 ) -> dict[str, Any]:
     rows = fetch_transactions(
         start_dt=start_dt,
@@ -394,6 +400,7 @@ def list_transactions(
         tx_type=tx_type,
         category=category,
         search_memo=search_memo,
+        account_id=account_id,
     )
     for r in rows:
         r["date_display"] = format_csv_datetime(str(r["timestamp"]))

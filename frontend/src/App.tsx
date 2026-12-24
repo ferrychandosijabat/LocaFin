@@ -3,6 +3,8 @@ import {
   BarChart3,
   BellRing,
   CalendarDays,
+  Check,
+  ChevronDown,
   Download,
   Eye,
   HandCoins,
@@ -26,6 +28,7 @@ import { QuickEntrySheet } from "./components/QuickEntrySheet";
 import {
   AccountItem,
   apiFetch,
+  createAccountApi,
   currentMonthKey,
   fetchAccounts,
   fetchPreferences,
@@ -93,6 +96,11 @@ function AppShell() {
   const [monthKey, setMonthKey] = useState<string>(() => currentMonthKey());
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<number | null>(null);
+  const [accMenuOpen, setAccMenuOpen] = useState(false);
+  const [addingAccount, setAddingAccount] = useState(false);
+  const [newAccName, setNewAccName] = useState("");
+  const [accBusy, setAccBusy] = useState(false);
+  const accMenuRef = useRef<HTMLDivElement | null>(null);
   const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFS);
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [quickDefaultDate, setQuickDefaultDate] = useState<string | undefined>(undefined);
@@ -222,6 +230,41 @@ function AppShell() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authenticated]);
+
+  useEffect(() => {
+    if (!accMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (accMenuRef.current && !accMenuRef.current.contains(e.target as Node)) {
+        setAccMenuOpen(false);
+        setAddingAccount(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    return () => document.removeEventListener("mousedown", onOutside);
+  }, [accMenuOpen]);
+
+  const handleQuickCreateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newAccName.trim();
+    if (!clean) return;
+    setAccBusy(true);
+    try {
+      const next = await createAccountApi(clean);
+      setAccounts(next);
+      const created = next.find((a) => a.name.toLowerCase() === clean.toLowerCase());
+      if (created) setActiveAccountId(created.id);
+      setNewAccName("");
+      setAddingAccount(false);
+      setAccMenuOpen(false);
+      setSyncNotice(`Akun "${clean}" berhasil ditambahkan.`);
+      setTimeout(() => setSyncNotice(null), 3000);
+    } catch (err) {
+      setSyncNotice(err instanceof Error ? err.message : "Gagal menambah akun.");
+      setTimeout(() => setSyncNotice(null), 3500);
+    } finally {
+      setAccBusy(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -379,18 +422,96 @@ function AppShell() {
                   LocaFin
                 </h1>
                 {accounts.length > 0 && (
-                  <select
-                    aria-label="Pilih akun aktif"
-                    value={activeAccountId ?? ""}
-                    onChange={(e) => setActiveAccountId(Number(e.target.value))}
-                    className="rounded-full border border-slate-300 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-800"
-                  >
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div ref={accMenuRef} className="relative">
+                    <button
+                      type="button"
+                      aria-label="Pilih akun aktif"
+                      aria-expanded={accMenuOpen}
+                      onClick={() => {
+                        setAccMenuOpen((v) => !v);
+                        setAddingAccount(false);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                    >
+                      <span className="max-w-[7.5rem] truncate">
+                        {accounts.find((a) => a.id === activeAccountId)?.name || accounts[0].name}
+                      </span>
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                    </button>
+
+                    {accMenuOpen && (
+                      <div className="absolute left-0 top-full z-40 mt-1.5 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+                        <div className="max-h-52 space-y-0.5 overflow-y-auto">
+                          {accounts.map((a) => {
+                            const isActive = a.id === activeAccountId;
+                            return (
+                              <button
+                                key={a.id}
+                                type="button"
+                                onClick={() => {
+                                  setActiveAccountId(a.id);
+                                  setAccMenuOpen(false);
+                                  setAddingAccount(false);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold ${
+                                  isActive
+                                    ? "bg-teal-50 text-teal-800"
+                                    : "text-slate-700 hover:bg-slate-100"
+                                }`}
+                              >
+                                <span className="truncate">{a.name}</span>
+                                {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-teal-700" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="my-1 border-t border-slate-100" />
+
+                        {!addingAccount ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAddingAccount(true);
+                              setNewAccName("");
+                            }}
+                            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-teal-700 hover:bg-teal-50"
+                          >
+                            <Plus className="h-3.5 w-3.5 shrink-0" />
+                            <span>Tambah Akun</span>
+                          </button>
+                        ) : (
+                          <form onSubmit={handleQuickCreateAccount} className="space-y-1.5 p-1">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={newAccName}
+                              onChange={(e) => setNewAccName(e.target.value)}
+                              placeholder="Nama akun baru..."
+                              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                              required
+                            />
+                            <div className="flex justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setAddingAccount(false)}
+                                className="rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={accBusy}
+                                className="rounded-lg bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                              >
+                                {accBusy ? "..." : "Simpan"}
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
               {(!isOnline || queueCount > 0) && (
@@ -534,7 +655,9 @@ function AppShell() {
       )}
 
       <main className="mx-auto max-w-7xl px-4 pb-24 pt-5 md:py-6">
-        {tab === "dashboard" && <Dashboard onNavigate={setTab} />}
+        {tab === "dashboard" && (
+          <Dashboard onNavigate={setTab} accountId={activeAccountId} />
+        )}
         {tab === "calendar" && (
           <CalendarView
             monthKey={monthKey}
@@ -564,7 +687,9 @@ function AppShell() {
         {tab === "goals" && <Goals accountId={activeAccountId} />}
         {tab === "bills" && <RecurringBills />}
         {tab === "debts" && <Debts />}
-        {(tab === "wallets" || tab === "manage") && <CategoriesWallets />}
+        {(tab === "wallets" || tab === "manage") && (
+          <CategoriesWallets accountId={activeAccountId} />
+        )}
         {tab === "categories" && <CategoriesDashboard />}
         {tab === "insights" && <InsightsHub />}
         {tab === "import" && <StagingImport />}

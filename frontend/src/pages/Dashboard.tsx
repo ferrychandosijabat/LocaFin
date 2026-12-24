@@ -53,6 +53,7 @@ const STATUS_BADGE: Record<string, string> = {
 
 interface Props {
   onNavigate: (tab: string) => void;
+  accountId?: number | null;
 }
 
 function formatNowDisplay(): string {
@@ -65,7 +66,7 @@ function formatNowDisplay(): string {
   return `${mm}/${dd}/${d.getFullYear()}, ${h}:${min} ${ampm}`;
 }
 
-export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
+export const Dashboard: React.FC<Props> = ({ onNavigate, accountId }) => {
   const { isDark } = useTheme();
   const [reviewMode] = useReviewMode();
   const [period, setPeriod] = useState<string>("Semua");
@@ -123,8 +124,12 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
     setLoading(true);
     setError(null);
     try {
+      const dashParams = new URLSearchParams({ period, wallet });
+      if (accountId !== undefined && accountId !== null) {
+        dashParams.set("account_id", String(accountId));
+      }
       const dash = await apiFetch<DashboardPayload>(
-        `/api/dashboard?period=${encodeURIComponent(period)}&wallet=${encodeURIComponent(wallet)}`
+        `/api/dashboard?${dashParams.toString()}`
       );
       setData(dash);
 
@@ -132,6 +137,9 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       if (wallet !== "Semua") params.set("wallet", wallet);
       if (filterType !== "Semua") params.set("tx_type", filterType);
       if (searchMemo.trim()) params.set("search_memo", searchMemo.trim());
+      if (accountId !== undefined && accountId !== null) {
+        params.set("account_id", String(accountId));
+      }
       const txRes = await apiFetch<{ items: TransactionRow[] }>(
         `/api/transactions?${params.toString()}`
       );
@@ -144,9 +152,13 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   };
 
   useEffect(() => {
+    setWallet("Semua");
+  }, [accountId]);
+
+  useEffect(() => {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [period, wallet, filterType]);
+  }, [period, wallet, filterType, accountId]);
 
   const handlePayBillNow = async (billId: number) => {
     setBusyMsg("Mencatat pembayaran tagihan...");
@@ -235,7 +247,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
     const clean = quickWalletName.trim();
     if (!clean) return;
     try {
-      await createWallet(clean, 0);
+      await createWallet(clean, 0, undefined, undefined, { account_id: accountId || 1 });
       setQuickWalletName("");
       setShowQuickWallet(false);
       await loadAll();
@@ -303,17 +315,32 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       )}
 
       {/* One-Tap Quick-Action Filter Chips */}
-      <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
-            <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Periode:
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Periode
             </span>
+            <button
+              onClick={() => {
+                if (showAdd) {
+                  confirmDiscardTx(() => setShowAdd(false));
+                } else {
+                  setShowAdd(true);
+                }
+              }}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              <Plus className="h-4 w-4" />
+              {txHasDraft && !showAdd ? "Lanjutkan Draf" : "Catat Manual"}
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
             {PERIOD_CHIPS.map((p) => (
               <button
                 key={p}
                 onClick={() => setPeriod(p)}
-                className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                className={`inline-flex items-center justify-center rounded-lg border px-3 py-1.5 text-center text-xs font-semibold transition sm:rounded-full ${
                   period === p
                     ? "border-teal-700 bg-teal-700 text-white"
                     : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
@@ -323,38 +350,27 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
               </button>
             ))}
           </div>
-          <button
-            onClick={() => {
-              if (showAdd) {
-                confirmDiscardTx(() => setShowAdd(false));
-              } else {
-                setShowAdd(true);
-              }
-            }}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-          >
-            <Plus className="h-4 w-4" />
-            {txHasDraft && !showAdd ? "Lanjutkan Draf" : "Catat Manual"}
-          </button>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
-          <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Dompet:
-          </span>
-          {walletNames.map((w) => (
-            <button
-              key={w}
-              onClick={() => setWallet(w)}
-              className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                wallet === w
-                  ? "border-slate-900 bg-slate-900 text-white"
-                  : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              {w}
-            </button>
-          ))}
+        <div className="space-y-1.5 border-t border-slate-100 pt-2.5">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            Dompet
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {walletNames.map((w) => (
+              <button
+                key={w}
+                onClick={() => setWallet(w)}
+                className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                  wallet === w
+                    ? "border-slate-900 bg-slate-900 text-white"
+                    : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                {w}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
