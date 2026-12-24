@@ -661,6 +661,8 @@ function AppShell() {
             accountId={activeAccountId}
             preferences={preferences}
             pendingCount={pendingCount}
+            monthKey={monthKey}
+            onChangeMonth={setMonthKey}
           />
         )}
         {tab === "calendar" && (
