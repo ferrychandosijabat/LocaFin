@@ -1,28 +1,13 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Legend,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import {
-  ArrowDownRight,
   ArrowLeftRight,
-  ArrowUpRight,
   BellRing,
-  Palette,
+  ChevronRight,
   Plus,
   Search,
   Trash2,
-  Wallet,
 } from "lucide-react";
-import { cardSurfaceStyle } from "../components/ColorPalette";
-import { WalletIcon } from "../components/WalletVisuals";
+import { CategoryIcon } from "../components/CategoryVisuals";
 import {
   apiFetch,
   createCategory,
@@ -30,10 +15,10 @@ import {
   DashboardPayload,
   formatIDR,
   postTransactionIdempotent,
+  Preferences,
   TransactionRow,
 } from "../lib/api";
 import { useReviewMode } from "../lib/reviewMode";
-import { useTheme } from "../lib/theme";
 import {
   getLastTransferTarget,
   getLastWallet,
@@ -54,6 +39,24 @@ const STATUS_BADGE: Record<string, string> = {
 interface Props {
   onNavigate: (tab: string) => void;
   accountId?: number | null;
+  preferences?: Preferences;
+  pendingCount?: number;
+}
+
+function formatDayHeader(dayKey: string, locale: string): {
+  dayNum: string;
+  weekday: string;
+  monthYear: string;
+} {
+  const dt = new Date(`${dayKey}T00:00:00`);
+  if (Number.isNaN(dt.getTime())) {
+    return { dayNum: dayKey, weekday: "", monthYear: "" };
+  }
+  return {
+    dayNum: String(dt.getDate()).padStart(2, "0"),
+    weekday: dt.toLocaleDateString(locale, { weekday: "long" }),
+    monthYear: dt.toLocaleDateString(locale, { month: "short", year: "numeric" }),
+  };
 }
 
 function formatNowDisplay(): string {
@@ -66,8 +69,12 @@ function formatNowDisplay(): string {
   return `${mm}/${dd}/${d.getFullYear()}, ${h}:${min} ${ampm}`;
 }
 
-export const Dashboard: React.FC<Props> = ({ onNavigate, accountId }) => {
-  const { isDark } = useTheme();
+export const Dashboard: React.FC<Props> = ({
+  onNavigate,
+  accountId,
+  preferences,
+  pendingCount = 0,
+}) => {
   const [reviewMode] = useReviewMode();
   const [period, setPeriod] = useState<string>("Semua");
   const [wallet, setWallet] = useState<string>("Semua");
@@ -266,6 +273,39 @@ export const Dashboard: React.FC<Props> = ({ onNavigate, accountId }) => {
       setError(err instanceof Error ? err.message : "Gagal menghapus transaksi.");
     }
   };
+
+  const displayedTransactions = useMemo(
+    () => (wallet === "Semua" ? transactions.slice(0, 150) : transactions),
+    [transactions, wallet]
+  );
+
+  const groupedByDay = useMemo(() => {
+    const groups: { dayKey: string; items: TransactionRow[]; net: number }[] = [];
+    const indexByDay = new Map<string, number>();
+
+    for (const t of displayedTransactions) {
+      const dayKey = String(t.timestamp).slice(0, 10);
+      let idx = indexByDay.get(dayKey);
+      if (idx === undefined) {
+        idx = groups.length;
+        indexByDay.set(dayKey, idx);
+        groups.push({ dayKey, items: [], net: 0 });
+      }
+      groups[idx].items.push(t);
+      if (wallet !== "Semua" && t.wallet_effect !== undefined) {
+        groups[idx].net += t.wallet_effect;
+      } else if (t.type === "Income") {
+        groups[idx].net += Math.abs(t.amount);
+      } else if (t.type === "Expense") {
+        groups[idx].net -= Math.abs(t.amount);
+      }
+    }
+    return groups;
+  }, [displayedTransactions, wallet]);
+
+  const incomeColor = preferences?.income_color || "#059669";
+  const expenseColor = preferences?.expense_color || "#DC2626";
+  const dateLocale = preferences?.language === "en" ? "en-US" : "id-ID";
 
   if (loading && !data) {
     return (
@@ -618,367 +658,123 @@ export const Dashboard: React.FC<Props> = ({ onNavigate, accountId }) => {
         </form>
       )}
 
-      {/* 4 High-Contrast Non-Truncated KPI Cards */}
-      {data && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-              <span>Total Pemasukan ({period})</span>
-              <ArrowUpRight className="h-4 w-4 text-emerald-700" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-emerald-700">
-              {formatIDR(data.summary.total_income)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500">
-              {data.summary.income_count} transaksi masuk
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-              <span>Total Pengeluaran ({period})</span>
-              <ArrowDownRight className="h-4 w-4 text-red-700" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-red-700">
-              {formatIDR(data.summary.total_expense_abs)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500">
-              {data.summary.expense_count} transaksi keluar
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-              <span>Net Cashflow (Non-Transfer)</span>
-            </div>
-            <div
-              className={`mt-2 text-2xl font-bold ${
-                data.summary.net_cashflow >= 0 ? "text-emerald-700" : "text-red-700"
-              }`}
-            >
-              {formatIDR(data.summary.net_cashflow, true)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500">
-              Transfer: {formatIDR(data.summary.transfer_volume)} ({data.summary.transfer_count}x)
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-              <span>
-                {wallet === "Semua" ? "Total Saldo Gabungan" : `Saldo Dompet ${wallet}`}
-              </span>
-              <Wallet className="h-4 w-4 text-teal-700" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-slate-900">
-              {formatIDR(selectedWalletBal)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500">
-              {data.wallet_balances.length} dompet aktif
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Charts Row */}
-      {data && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-3">
-            <h3 className="mb-3 text-sm font-bold text-slate-900">
-              Arus Kas Pemasukan vs Pengeluaran (Tanpa Distorsi Transfer)
-            </h3>
-            {data.time_series.length === 0 ? (
-              <div className="py-16 text-center text-sm text-slate-500">
-                Belum ada data pada filter ini.
-              </div>
-            ) : (
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={data.time_series}>
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke={isDark ? "#334155" : "#E2E8F0"}
-                    />
-                    <XAxis
-                      dataKey="Periode"
-                      tick={{ fontSize: 11, fill: isDark ? "#E2E8F0" : "#0F172A" }}
-                    />
-                    <YAxis
-                      width={96}
-                      tick={{ fontSize: 11, fill: isDark ? "#E2E8F0" : "#0F172A" }}
-                      tickFormatter={(v) => formatIDR(Number(v))}
-                    />
-                    <Tooltip
-                      formatter={(val: number) => formatIDR(val)}
-                      contentStyle={{
-                        backgroundColor: isDark ? "#111827" : "#FFFFFF",
-                        borderColor: isDark ? "#334155" : "#CBD5E1",
-                        color: isDark ? "#F8FAFC" : "#0F172A",
-                      }}
-                    />
-                    <Legend />
-                    <Bar dataKey="Pemasukan" fill="#059669" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="Pengeluaran" fill="#DC2626" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-2">
-            <h3 className="mb-3 text-sm font-bold text-slate-900">
-              Pengeluaran Terbesar per Kategori
-            </h3>
-            {data.expense_by_category.length === 0 ? (
-              <div className="py-16 text-center text-sm text-slate-500">
-                Belum ada pengeluaran.
-              </div>
-            ) : (
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={data.expense_by_category.slice(0, 8)}
-                    layout="vertical"
-                    margin={{ left: 16, right: 24 }}
-                  >
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke={isDark ? "#334155" : "#E2E8F0"}
-                    />
-                    <XAxis
-                      type="number"
-                      tick={{ fontSize: 11, fill: isDark ? "#E2E8F0" : "#0F172A" }}
-                      tickFormatter={(v) => formatIDR(Number(v))}
-                    />
-                    <YAxis
-                      type="category"
-                      dataKey="Kategori"
-                      width={120}
-                      tick={{ fontSize: 11, fill: isDark ? "#E2E8F0" : "#0F172A" }}
-                    />
-                    <Tooltip
-                      formatter={(val: number) => formatIDR(val)}
-                      contentStyle={{
-                        backgroundColor: isDark ? "#111827" : "#FFFFFF",
-                        borderColor: isDark ? "#334155" : "#CBD5E1",
-                        color: isDark ? "#F8FAFC" : "#0F172A",
-                      }}
-                    />
-                    <Bar dataKey="Total" radius={[0, 4, 4, 0]}>
-                      {data.expense_by_category.slice(0, 8).map((entry, idx) => (
-                        <Cell
-                          key={entry.Kategori}
-                          fill={idx === 0 ? "#0F766E" : "#0369A1"}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* v2 Panels: Upcoming Bills & Budgets + Debts Snapshot */}
-      {data && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <BellRing className="h-4 w-4 text-teal-700" />
-                <h3 className="text-sm font-bold text-slate-900">
-                  Upcoming & Due Bills
-                </h3>
-              </div>
-              <button
-                onClick={() => onNavigate("bills")}
-                className="text-xs font-semibold text-teal-700 hover:underline"
-              >
-                Kelola Tagihan
-              </button>
-            </div>
-            {data.upcoming_bills.length === 0 ? (
-              <p className="text-sm text-slate-500">
-                Tidak ada tagihan jatuh tempo dalam 3 hari ke depan.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {data.upcoming_bills.map((bill) => (
-                  <div
-                    key={bill.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3"
-                  >
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-slate-900">{bill.title}</span>
-                        <span
-                          className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold ${
-                            STATUS_BADGE[bill.due_status] || STATUS_BADGE.SCHEDULED
-                          }`}
-                        >
-                          {bill.due_status}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-600">
-                        {formatIDR(bill.amount)} · {bill.wallet} · Jatuh tempo {bill.next_due_date}
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => handlePayBillNow(bill.id)}
-                      className="whitespace-nowrap rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
-                    >
-                      Catat & Bayar
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">
-                Ringkasan Anggaran ({data.month_key}) & Hutang/Piutang
-              </h3>
-              <button
-                onClick={() => onNavigate("budgets")}
-                className="text-xs font-semibold text-teal-700 hover:underline"
-              >
-                Detail Anggaran
-              </button>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <div className="text-xs font-semibold text-slate-600">
-                  Realisasi Anggaran Bulan Ini
-                </div>
-                <div className="mt-1 flex items-center gap-2">
-                  <span className="text-lg font-bold text-slate-900">
-                    {data.budget_status.overall_pct}%
-                  </span>
-                  <span
-                    className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold ${
-                      data.budget_status.overall_status === "OVER BUDGET"
-                        ? "border-red-300 bg-red-100 text-red-800"
-                        : data.budget_status.overall_status === "NEAR LIMIT"
-                        ? "border-amber-300 bg-amber-100 text-amber-900"
-                        : "border-emerald-300 bg-emerald-100 text-emerald-800"
-                    }`}
-                  >
-                    {data.budget_status.overall_status}
-                  </span>
-                </div>
-                <div className="mt-1 text-xs text-slate-600">
-                  {formatIDR(data.budget_status.total_spent)} /{" "}
-                  {formatIDR(data.budget_status.total_effective_limit)}
-                </div>
-              </div>
-
-              <div
-                onClick={() => onNavigate("debts")}
-                className="cursor-pointer rounded-lg border border-slate-200 bg-slate-50 p-3 hover:border-teal-400"
-              >
-                <div className="text-xs font-semibold text-slate-600">
-                  Posisi Hutang vs Piutang
-                </div>
-                <div className="mt-1 text-xs text-red-700">
-                  Sisa Hutang: <strong>{formatIDR(data.debts_summary.total_debt_owed_remaining)}</strong>
-                </div>
-                <div className="mt-0.5 text-xs text-emerald-700">
-                  Sisa Piutang: <strong>{formatIDR(data.debts_summary.total_receivable_remaining)}</strong>
-                </div>
-                <div className="mt-1 text-[11px] text-slate-500">
-                  {data.debts_summary.active_count} catatan aktif
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Wallet Balance Cards (Clickable + Custom Color & Icon) */}
+      {/* Streamlined Overview Card (Reference Layout) */}
       {data && (
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
+              <h2 className="text-base font-bold text-slate-900">Overview</h2>
+              <p className="text-[11px] text-slate-500">
+                {period} · {wallet === "Semua" ? "Semua Dompet" : wallet}
+              </p>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                {wallet === "Semua" ? "Total Saldo" : `Saldo ${wallet}`}
+              </div>
+              <div className="text-sm font-extrabold text-slate-900">
+                {formatIDR(selectedWalletBal)}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-600">Income</span>
+              <span className="font-bold" style={{ color: incomeColor }}>
+                {formatIDR(data.summary.total_income)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-600">Expense</span>
+              <span className="font-bold" style={{ color: expenseColor }}>
+                {data.summary.total_expense_abs > 0
+                  ? formatIDR(-data.summary.total_expense_abs)
+                  : "Rp 0"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between border-t border-slate-100 pt-2">
+              <span className="font-semibold text-slate-900">Total</span>
+              <span className="font-extrabold text-slate-900">
+                {formatIDR(data.summary.net_cashflow)}
+              </span>
+            </div>
+          </div>
+
+          {pendingCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onNavigate("import")}
+              className="mt-3 flex w-full items-center justify-between border-t border-slate-100 pt-2.5 text-xs font-semibold text-amber-800 hover:opacity-80"
+            >
+              <span>{pendingCount} pending transactions</span>
+              <ChevronRight className="h-4 w-4 shrink-0" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Actionable Upcoming & Due Bills (only shown when bills are due/upcoming) */}
+      {data && data.upcoming_bills.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BellRing className="h-4 w-4 text-teal-700" />
               <h3 className="text-sm font-bold text-slate-900">
-                Saldo per Dompet (Klik untuk melihat semua transaksi)
+                Upcoming &amp; Due Bills
               </h3>
             </div>
             <button
-              onClick={() => onNavigate("manage")}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline"
+              onClick={() => onNavigate("bills")}
+              className="text-xs font-semibold text-teal-700 hover:underline"
             >
-              <Palette className="h-3.5 w-3.5" />
-              Kustomisasi Warna &amp; Icon Dompet
+              Kelola Tagihan
             </button>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            {data.wallet_balances.map((w) => {
-              const selected = wallet === w.name;
-              const accent = w.color || "#0F766E";
-              return (
-                <button
-                  key={w.id}
-                  type="button"
-                  onClick={() => {
-                    const next = selected ? "Semua" : w.name;
-                    setWallet(next);
-                    if (next !== "Semua") {
-                      setTimeout(() => {
-                        txSectionRef.current?.scrollIntoView({
-                          behavior: "smooth",
-                          block: "start",
-                        });
-                      }, 80);
-                    }
-                  }}
-                  className="rounded-xl border p-3 text-left transition hover:shadow-md"
-                  style={cardSurfaceStyle(accent, selected, isDark)}
-                >
-                  <div className="flex items-center gap-2">
+          <div className="space-y-2">
+            {data.upcoming_bills.map((bill) => (
+              <div
+                key={bill.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-slate-900">{bill.title}</span>
                     <span
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white"
-                      style={{ backgroundColor: accent }}
+                      className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold ${
+                        STATUS_BADGE[bill.due_status] || STATUS_BADGE.SCHEDULED
+                      }`}
                     >
-                      <WalletIcon icon={w.icon} className="h-4 w-4" />
-                    </span>
-                    <span className="truncate text-xs font-bold text-slate-800">
-                      {w.name}
+                      {bill.due_status}
                     </span>
                   </div>
-                  <div
-                    className={`mt-2 text-base font-bold ${
-                      w.balance >= 0 ? "text-slate-900" : "text-red-700"
-                    }`}
-                  >
-                    {formatIDR(w.balance)}
+                  <div className="text-xs text-slate-600">
+                    {formatIDR(bill.amount)} · {bill.wallet} · Jatuh tempo {bill.next_due_date}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-500">
-                    {w.tx_count ?? 0} transaksi
-                  </div>
+                </div>
+                <button
+                  onClick={() => handlePayBillNow(bill.id)}
+                  className="whitespace-nowrap rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                >
+                  Catat &amp; Bayar
                 </button>
-              );
-            })}
+              </div>
+            ))}
           </div>
         </div>
       )}
 
-      {/* Transaction History Search & Delete */}
-      <div
-        ref={txSectionRef}
-        className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-      >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+      {/* Transaction History — Grouped Per Day as Cards (Reference Layout) */}
+      <div ref={txSectionRef} className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
           <h3 className="text-sm font-bold text-slate-900">
             {wallet === "Semua"
               ? `Riwayat Transaksi (${transactions.length})`
-              : `Semua Transaksi Dompet ${wallet} (${transactions.length})`}
+              : `Transaksi ${wallet} (${transactions.length})`}
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+              <Search className="absolute left-2.5 top-2 h-4 w-4 text-slate-400" />
               <input
                 value={searchMemo}
                 onChange={(e) => setSearchMemo(e.target.value)}
@@ -986,13 +782,13 @@ export const Dashboard: React.FC<Props> = ({ onNavigate, accountId }) => {
                   if (e.key === "Enter") loadAll();
                 }}
                 placeholder="Cari memo..."
-                className="rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-sm"
+                className="w-40 rounded-lg border border-slate-300 py-1.5 pl-8 pr-2.5 text-xs sm:w-48"
               />
             </div>
             <select
               value={filterType}
               onChange={(e) => setFilterType(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
             >
               <option value="Semua">Semua Tipe</option>
               <option value="Expense">Expense</option>
@@ -1008,87 +804,140 @@ export const Dashboard: React.FC<Props> = ({ onNavigate, accountId }) => {
           </div>
         </div>
 
-        <div className="max-h-96 overflow-auto rounded-lg border border-slate-200">
-          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="sticky top-0 z-20 bg-slate-900 text-white">
-              <tr>
-                <th className="px-3 py-2.5 font-semibold">Tanggal</th>
-                <th className="px-3 py-2.5 font-semibold">Tipe</th>
-                <th className="px-3 py-2.5 font-semibold">Kategori</th>
-                <th className="px-3 py-2.5 font-semibold text-right">Nominal</th>
-                <th className="px-3 py-2.5 font-semibold">Memo</th>
-                <th className="px-3 py-2.5 font-semibold">Dompet</th>
-                <th className="px-3 py-2.5 font-semibold text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 bg-white">
-              {(wallet === "Semua" ? transactions.slice(0, 100) : transactions).map((t) => {
-                const displayAmt =
-                  wallet !== "Semua" && t.wallet_effect !== undefined
-                    ? t.wallet_effect
-                    : t.amount;
-                const typeBadge =
-                  wallet !== "Semua" && t.wallet_direction ? t.wallet_direction : t.type;
-                return (
-                <tr key={t.id} className="hover:bg-slate-50">
-                  <td className="whitespace-nowrap px-3 py-2 text-slate-700">
-                    {t.date_display}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${
-                        displayAmt > 0
-                          ? "bg-emerald-100 text-emerald-800"
-                          : t.type === "Transfer" && wallet === "Semua"
-                          ? "bg-sky-100 text-sky-800"
-                          : "bg-red-100 text-red-800"
-                      }`}
-                    >
-                      {typeBadge}
-                    </span>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 font-medium text-slate-900">
-                    {t.category}
-                  </td>
-                  <td
-                    className={`whitespace-nowrap px-3 py-2 text-right font-bold ${
-                      displayAmt > 0
-                        ? "text-emerald-700"
-                        : t.type === "Transfer" && wallet === "Semua"
-                        ? "text-sky-700"
-                        : "text-red-700"
-                    }`}
-                  >
-                    {formatIDR(displayAmt, wallet !== "Semua")}
-                  </td>
-                  <td className="max-w-xs truncate px-3 py-2 text-slate-600">
-                    {t.memo || "-"}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 font-medium text-slate-700">
-                    {t.wallet_raw}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-center">
-                    <button
-                      onClick={() => handleDeleteTx(t.id)}
-                      title="Hapus transaksi"
-                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </td>
-                </tr>
-                );
-              })}
-              {transactions.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-500">
-                    Tidak ada transaksi yang cocok.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        {groupedByDay.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white py-10 text-center text-xs text-slate-500 shadow-sm">
+            Tidak ada transaksi yang cocok.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {groupedByDay.map((group) => {
+              const { dayNum, weekday, monthYear } = formatDayHeader(
+                group.dayKey,
+                dateLocale
+              );
+              return (
+                <section
+                  key={group.dayKey}
+                  className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
+                >
+                  {/* Day Header */}
+                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <span className="text-2xl font-extrabold leading-none text-slate-900">
+                        {dayNum}
+                      </span>
+                      <div className="leading-tight">
+                        <div className="text-xs font-semibold text-slate-800">
+                          {weekday}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {monthYear}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-sm font-bold text-slate-900">
+                      {formatIDR(group.net)}
+                    </div>
+                  </div>
+
+                  {/* Transactions inside this Day Card */}
+                  <div className="divide-y divide-slate-100">
+                    {group.items.map((t) => {
+                      const displayAmt =
+                        wallet !== "Semua" && t.wallet_effect !== undefined
+                          ? t.wallet_effect
+                          : t.amount;
+                      const isTransferAll =
+                        t.type === "Transfer" && wallet === "Semua";
+                      const catStyle = data?.category_styles?.[t.category];
+                      const iconBg = isTransferAll
+                        ? "#0284C7"
+                        : catStyle?.color || "#0F766E";
+                      const primaryBase = t.memo?.trim()
+                        ? t.memo.trim()
+                        : t.category;
+                      const primaryTitle = t.subcategory
+                        ? `${primaryBase} · ${t.subcategory}`
+                        : primaryBase;
+                      const showCatInSub =
+                        Boolean(t.memo?.trim()) &&
+                        t.memo.trim().toLowerCase() !==
+                          t.category.toLowerCase() &&
+                        t.type !== "Transfer";
+                      const subtitle = showCatInSub
+                        ? `${t.wallet_raw} · ${t.category}`
+                        : t.wallet_raw;
+                      const timePart = t.date_display.includes(",")
+                        ? t.date_display.split(",").slice(1).join(",").trim()
+                        : t.date_display;
+                      const amtColor = isTransferAll
+                        ? "#0284C7"
+                        : displayAmt < 0
+                        ? expenseColor
+                        : incomeColor;
+                      const amtText = isTransferAll
+                        ? formatIDR(Math.abs(t.amount))
+                        : formatIDR(displayAmt);
+
+                      return (
+                        <div
+                          key={t.id}
+                          className="flex items-center justify-between gap-3 px-4 py-3 transition hover:bg-slate-50"
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                            <span
+                              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white"
+                              style={{ backgroundColor: iconBg }}
+                            >
+                              {t.type === "Transfer" ? (
+                                <ArrowLeftRight className="h-4 w-4" />
+                              ) : (
+                                <CategoryIcon
+                                  icon={catStyle?.icon || "tag"}
+                                  className="h-4 w-4"
+                                />
+                              )}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-sm font-semibold text-slate-900">
+                                {primaryTitle}
+                              </div>
+                              <div className="truncate text-xs text-slate-500">
+                                {subtitle}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-2">
+                            <div className="text-right leading-tight">
+                              <div
+                                className="text-sm font-bold"
+                                style={{ color: amtColor }}
+                              >
+                                {amtText}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-400">
+                                {timePart}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTx(t.id)}
+                              title="Hapus transaksi"
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

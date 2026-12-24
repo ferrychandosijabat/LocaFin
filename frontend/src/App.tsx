@@ -656,7 +656,12 @@ function AppShell() {
 
       <main className="mx-auto max-w-7xl px-4 pb-24 pt-5 md:py-6">
         {tab === "dashboard" && (
-          <Dashboard onNavigate={setTab} accountId={activeAccountId} />
+          <Dashboard
+            onNavigate={setTab}
+            accountId={activeAccountId}
+            preferences={preferences}
+            pendingCount={pendingCount}
+          />
         )}
         {tab === "calendar" && (
           <CalendarView
