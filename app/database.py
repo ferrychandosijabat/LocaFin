@@ -514,6 +514,13 @@ def init_db(db_path: Path | str | None = None) -> Path:
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
             CREATE INDEX IF NOT EXISTS idx_quarantine_status ON quarantined_items(status, cool_off_until);
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                key TEXT UNIQUE NOT NULL,
+                value TEXT NOT NULL,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
             """
         )
 
@@ -1370,3 +1377,40 @@ def delete_wallet(wallet_id: int, db_path: Path | str | None = None) -> bool:
             )
         conn.execute("DELETE FROM wallets WHERE id = ?", (wallet_id,))
     return True
+
+
+def get_app_setting(
+    key: str, default: str = "", db_path: Path | str | None = None
+) -> str:
+    """Read a key-value setting from SQLite app_settings table."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?", (key,)
+        ).fetchone()
+    return str(row["value"]) if row is not None else default
+
+
+def set_app_setting(
+    key: str, value: str, db_path: Path | str | None = None
+) -> None:
+    """Upsert a key-value setting into SQLite app_settings table."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (key, value),
+        )
+
+
+def delete_app_setting(key: str, db_path: Path | str | None = None) -> None:
+    """Delete a key from SQLite app_settings table."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM app_settings WHERE key = ?", (key,))

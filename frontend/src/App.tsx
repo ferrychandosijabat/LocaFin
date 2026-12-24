@@ -14,6 +14,7 @@ import {
   Sun,
   Tag,
   UploadCloud,
+  User,
   Wallet,
   WifiOff,
   X,
@@ -25,6 +26,7 @@ import { flushOfflineQueue, getOfflineQueue } from "./lib/offlineQueue";
 import { useReviewMode } from "./lib/reviewMode";
 import { ThemeProvider, useTheme } from "./lib/theme";
 import { getLastWallet } from "./lib/useFormDraft";
+import { Account, AuthState } from "./pages/Account";
 import { Budgets } from "./pages/Budgets";
 import { CategoriesDashboard } from "./pages/CategoriesDashboard";
 import { CategoriesWallets } from "./pages/CategoriesWallets";
@@ -45,6 +47,7 @@ const TABS = [
   { id: "insights", label: "Insights", icon: Sparkles },
   { id: "import", label: "Impor & OCR", icon: UploadCloud },
   { id: "export", label: "Export & Backup", icon: Download },
+  { id: "account", label: "Akun", icon: User },
 ] as const;
 
 const MOBILE_MORE_TABS = [
@@ -54,6 +57,7 @@ const MOBILE_MORE_TABS = [
   { id: "insights", label: "Insights & Quarantine", icon: Sparkles },
   { id: "import", label: "Impor & OCR", icon: UploadCloud },
   { id: "export", label: "Export & Backup", icon: Download },
+  { id: "account", label: "Akun & Kunci", icon: User },
 ] as const;
 
 const STAGING_SESSION_KEY = "lokafin_draft_staging_session";
@@ -68,8 +72,14 @@ function AppShell() {
   const [quickOcrToast, setQuickOcrToast] = useState<string | null>(null);
   const quickCamRef = useRef<HTMLInputElement | null>(null);
 
-  const [authRequired, setAuthRequired] = useState(false);
-  const [authenticated, setAuthenticated] = useState(true);
+  const [authState, setAuthState] = useState<AuthState>({
+    auth_required: false,
+    authenticated: true,
+    auth_mode: "none",
+    source: "none",
+  });
+  const authRequired = authState.auth_required;
+  const authenticated = authState.authenticated;
   const [pin, setPin] = useState("");
   const [authErr, setAuthErr] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -80,11 +90,13 @@ function AppShell() {
 
   const checkAuth = async () => {
     try {
-      const st = await apiFetch<{ auth_required: boolean; authenticated: boolean }>(
-        "/api/auth/status"
-      );
-      setAuthRequired(st.auth_required);
-      setAuthenticated(st.authenticated);
+      const st = await apiFetch<Partial<AuthState>>("/api/auth/status");
+      setAuthState({
+        auth_required: Boolean(st.auth_required),
+        authenticated: st.authenticated !== false,
+        auth_mode: (st.auth_mode as AuthState["auth_mode"]) || "none",
+        source: (st.source as AuthState["source"]) || "none",
+      });
       setIsOnline(true);
     } catch {
       setIsOnline(false);
@@ -149,7 +161,7 @@ function AppShell() {
       });
       localStorage.removeItem("lokafin_token");
       setPin("");
-      setAuthenticated(true);
+      await checkAuth();
       await tryFlushQueue();
     } catch (err) {
       setAuthErr(err instanceof Error ? err.message : "PIN salah.");
@@ -236,7 +248,9 @@ function AppShell() {
             </button>
           </div>
           <p className="text-sm text-slate-600">
-            Masukkan password untuk membuka LocaFin.
+            {authState.auth_mode === "pin"
+              ? "Masukkan PIN untuk membuka LocaFin."
+              : "Masukkan password untuk membuka LocaFin."}
           </p>
           {authErr && (
             <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
@@ -245,9 +259,16 @@ function AppShell() {
           )}
           <input
             type="password"
+            inputMode={authState.auth_mode === "pin" ? "numeric" : "text"}
             value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            placeholder="Password"
+            onChange={(e) =>
+              setPin(
+                authState.auth_mode === "pin"
+                  ? e.target.value.replace(/\D/g, "").slice(0, 12)
+                  : e.target.value
+              )
+            }
+            placeholder={authState.auth_mode === "pin" ? "PIN" : "Password"}
             className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
             required
           />
@@ -421,6 +442,13 @@ function AppShell() {
         {tab === "insights" && <InsightsHub />}
         {tab === "import" && <StagingImport />}
         {tab === "export" && <ExportBackup />}
+        {tab === "account" && (
+          <Account
+            authState={authState}
+            onAuthChange={checkAuth}
+            onLockNow={handleLogout}
+          />
+        )}
       </main>
 
       {/* Mobile Floating Quick-Entry Button */}
@@ -562,7 +590,7 @@ function AppShell() {
             onClick={() => setMobileMoreOpen((v) => !v)}
             className={`flex flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold ${
               mobileMoreOpen ||
-              ["wallets", "categories", "bills", "insights", "import", "export"].includes(tab)
+              ["wallets", "categories", "bills", "insights", "import", "export", "account"].includes(tab)
                 ? "text-teal-700"
                 : "text-slate-600"
             }`}

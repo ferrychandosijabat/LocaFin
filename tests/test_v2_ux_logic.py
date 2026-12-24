@@ -212,7 +212,7 @@ def test_built_frontend_contains_ux_mobile_and_dark_mode_features(
     with TestClient(app) as client:
         home = client.get("/")
         assert home.status_code == 200
-        assert "LokaFin" in home.text
+        assert "LocaFin" in home.text
 
     js_files = list((FRONTEND_DIST_DIR / "assets").glob("*.js"))
     css_files = list((FRONTEND_DIST_DIR / "assets").glob("*.css"))

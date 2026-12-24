@@ -28,6 +28,7 @@ SYNC_TABLES: tuple[str, ...] = (
     "debts",
     "debt_payments",
     "quarantined_items",
+    "app_settings",
 )
 
 USER_DATA_CHECK_TABLES: tuple[str, ...] = (
@@ -158,6 +159,14 @@ CLOUD_SCHEMA_STATEMENTS: tuple[str, ...] = (
         cool_off_until DATETIME NOT NULL,
         status TEXT NOT NULL DEFAULT 'PENDING',
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS app_settings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        key TEXT UNIQUE NOT NULL,
+        value TEXT NOT NULL,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
     """,
 )
