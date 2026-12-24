@@ -8,7 +8,6 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
 from PIL import Image
 
@@ -18,6 +17,18 @@ from app.parsers.csv_handler import format_csv_datetime
 from app.parsers.receipt_regex import extract_receipt_fields
 
 _RAPID_OCR_INSTANCE: Any = None
+
+
+def _get_cv2() -> Any:
+    """Lazy-import OpenCV so serverless environments without libxcb.so.1 can still boot."""
+    try:
+        import cv2  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise RuntimeError(
+            "OpenCV (cv2) tidak tersedia di runtime server ini (shared library grafis tidak terpasang). "
+            "Gunakan mode lokal (laptop) untuk OCR struk, atau unggah CSV/PDF teks."
+        ) from exc
+    return cv2
 
 
 def _get_rapid_ocr() -> Any:
@@ -39,6 +50,7 @@ def warmup_ocr() -> None:
 
 
 def _decode_to_bgr(image_input: bytes | str | Path | Image.Image) -> np.ndarray:
+    cv2 = _get_cv2()
     if isinstance(image_input, Image.Image):
         rgb = np.array(image_input.convert("RGB"))
         return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
@@ -53,6 +65,7 @@ def _decode_to_bgr(image_input: bytes | str | Path | Image.Image) -> np.ndarray:
 
 def _deskew_image(gray: np.ndarray) -> np.ndarray:
     """Correct slight receipt tilt angles (> 1 deg and < 45 deg)."""
+    cv2 = _get_cv2()
     edges = cv2.Canny(gray, 50, 150)
     coords = np.column_stack(np.where(edges > 0))
     if len(coords) < 50:
@@ -75,6 +88,7 @@ def _deskew_image(gray: np.ndarray) -> np.ndarray:
 
 def preprocess_receipt_image(img_bgr: np.ndarray, mode: str = "neural") -> np.ndarray:
     """Preprocess receipt/screenshot using OpenCV (resize, deskew, denoise, CLAHE or binary)."""
+    cv2 = _get_cv2()
     h, w = img_bgr.shape[:2]
     max_dim = max(h, w)
     if w < 900:
@@ -130,6 +144,7 @@ def extract_text_from_image(
     lines: list[str] = []
 
     try:
+        cv2 = _get_cv2()
         neural_img = preprocess_receipt_image(bgr, mode="neural")
         lines = _run_rapidocr(neural_img)
         if sum(len(ln) for ln in lines) < 10:
