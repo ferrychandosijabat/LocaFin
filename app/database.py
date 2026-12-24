@@ -12,7 +12,24 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Iterator
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+
+DEFAULT_PREFERENCES: dict[str, str] = {
+    "carry_over": "0",
+    "ignore_future_balance": "0",
+    "first_day_of_week": "Monday",
+    "first_day_of_month": "1",
+    "startup_screen": "transaction",
+    "language": "id",
+    "smart_reminder": "1",
+    "income_color": "#059669",
+    "expense_color": "#DC2626",
+    "keyboard_zero_mode": "none",
+    "currency": "IDR",
+    "currency_format": "Rp 1.000.000",
+}
+
+_SENSITIVE_SETTING_KEYS = {"auth_secret_hash", "auth_mode"}
 
 
 def to_decimal(val: Any) -> Decimal:
@@ -521,6 +538,40 @@ def init_db(db_path: Path | str | None = None) -> Path:
                 value TEXT NOT NULL,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
+
+            -- Incremental LokaFin v2.2 tables
+            CREATE TABLE IF NOT EXISTS accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT UNIQUE NOT NULL,
+                sort_order INTEGER DEFAULT 0,
+                is_default BOOLEAN DEFAULT 0,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS goals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id INTEGER DEFAULT 1,
+                name TEXT NOT NULL,
+                target_amount REAL NOT NULL CHECK(target_amount > 0),
+                current_amount REAL NOT NULL DEFAULT 0.0 CHECK(current_amount >= 0),
+                target_date DATE,
+                color TEXT DEFAULT '#0F766E',
+                currency TEXT DEFAULT 'IDR',
+                status TEXT NOT NULL DEFAULT 'ONGOING' CHECK(status IN ('ONGOING', 'ACHIEVED')),
+                memo TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_goals_status ON goals(status, account_id);
+
+            CREATE TABLE IF NOT EXISTS subcategories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category_id INTEGER,
+                category_name TEXT NOT NULL,
+                name TEXT NOT NULL,
+                sort_order INTEGER DEFAULT 0,
+                UNIQUE(category_name, name)
+            );
+            CREATE INDEX IF NOT EXISTS idx_subcategories_cat ON subcategories(category_name);
             """
         )
 
@@ -528,6 +579,8 @@ def init_db(db_path: Path | str | None = None) -> Path:
         tx_cols = {r[1] for r in conn.execute("PRAGMA table_info(transactions)").fetchall()}
         if "idempotency_key" not in tx_cols:
             conn.execute("ALTER TABLE transactions ADD COLUMN idempotency_key TEXT")
+        if "subcategory" not in tx_cols:
+            conn.execute("ALTER TABLE transactions ADD COLUMN subcategory TEXT DEFAULT ''")
         conn.execute(
             """
             CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_idempotency_key
@@ -547,6 +600,29 @@ def init_db(db_path: Path | str | None = None) -> Path:
             """
         )
 
+        # v2.2 incremental columns on existing tables
+        budget_cols = {r[1] for r in conn.execute("PRAGMA table_info(category_budgets)").fetchall()}
+        if "name" not in budget_cols:
+            conn.execute("ALTER TABLE category_budgets ADD COLUMN name TEXT DEFAULT ''")
+        if "color" not in budget_cols:
+            conn.execute("ALTER TABLE category_budgets ADD COLUMN color TEXT DEFAULT '#0F766E'")
+        if "period" not in budget_cols:
+            conn.execute("ALTER TABLE category_budgets ADD COLUMN period TEXT DEFAULT 'MONTHLY'")
+        if "day_of_month" not in budget_cols:
+            conn.execute("ALTER TABLE category_budgets ADD COLUMN day_of_month INTEGER DEFAULT 1")
+        if "is_fix_spending" not in budget_cols:
+            conn.execute("ALTER TABLE category_budgets ADD COLUMN is_fix_spending BOOLEAN DEFAULT 0")
+
+        bill_cols = {r[1] for r in conn.execute("PRAGMA table_info(recurring_bills)").fetchall()}
+        if "future_preview_enabled" not in bill_cols:
+            conn.execute("ALTER TABLE recurring_bills ADD COLUMN future_preview_enabled BOOLEAN DEFAULT 1")
+
+        debt_cols = {r[1] for r in conn.execute("PRAGMA table_info(debts)").fetchall()}
+        if "color" not in debt_cols:
+            conn.execute("ALTER TABLE debts ADD COLUMN color TEXT DEFAULT '#0F766E'")
+        if "donot_use_wallet" not in debt_cols:
+            conn.execute("ALTER TABLE debts ADD COLUMN donot_use_wallet BOOLEAN DEFAULT 0")
+
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)",
             (1, "LokaFin v1 core schema"),
@@ -559,6 +635,10 @@ def init_db(db_path: Path | str | None = None) -> Path:
             "INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)",
             (3, "LokaFin v2.1 idempotency_key, quarantined_items & schema_migrations"),
         )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)",
+            (4, "LokaFin v2.2 multi-account, goals, subcategories, wallet archive/exclude, fix spending & balance rules"),
+        )
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
         cat_cols = {r[1] for r in conn.execute("PRAGMA table_info(categories)").fetchall()}
@@ -569,6 +649,10 @@ def init_db(db_path: Path | str | None = None) -> Path:
         if "icon" not in cat_cols:
             conn.execute("ALTER TABLE categories ADD COLUMN icon TEXT DEFAULT 'tag'")
             migrated_cat_style = True
+        if "type" not in cat_cols:
+            conn.execute("ALTER TABLE categories ADD COLUMN type TEXT DEFAULT 'EXPENSE'")
+        if "sort_order" not in cat_cols:
+            conn.execute("ALTER TABLE categories ADD COLUMN sort_order INTEGER DEFAULT 0")
         if migrated_cat_style:
             for c_row in conn.execute("SELECT id, name FROM categories").fetchall():
                 def_c, def_i = default_category_style(str(c_row["name"]))
@@ -585,6 +669,14 @@ def init_db(db_path: Path | str | None = None) -> Path:
         if "icon" not in wallet_cols:
             conn.execute("ALTER TABLE wallets ADD COLUMN icon TEXT DEFAULT 'wallet'")
             migrated_style = True
+        if "account_id" not in wallet_cols:
+            conn.execute("ALTER TABLE wallets ADD COLUMN account_id INTEGER DEFAULT 1")
+        if "exclude_from_balance" not in wallet_cols:
+            conn.execute("ALTER TABLE wallets ADD COLUMN exclude_from_balance BOOLEAN DEFAULT 0")
+        if "is_archived" not in wallet_cols:
+            conn.execute("ALTER TABLE wallets ADD COLUMN is_archived BOOLEAN DEFAULT 0")
+        if "sort_order" not in wallet_cols:
+            conn.execute("ALTER TABLE wallets ADD COLUMN sort_order INTEGER DEFAULT 0")
         if migrated_style:
             for w_row in conn.execute("SELECT id, name FROM wallets").fetchall():
                 def_c, def_i = default_wallet_style(str(w_row["name"]))
@@ -592,6 +684,12 @@ def init_db(db_path: Path | str | None = None) -> Path:
                     "UPDATE wallets SET color = ?, icon = ? WHERE id = ?",
                     (def_c, def_i, w_row["id"]),
                 )
+
+        account_count = conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
+        if account_count == 0:
+            conn.execute(
+                "INSERT OR IGNORE INTO accounts (id, name, sort_order, is_default) VALUES (1, 'Ferry', 0, 1)"
+            )
 
         wallet_count = conn.execute("SELECT COUNT(*) FROM wallets").fetchone()[0]
         if wallet_count == 0:
@@ -715,8 +813,8 @@ def insert_transactions(
                 INSERT OR IGNORE INTO transactions (
                     timestamp, type, category, amount, currency, memo,
                     wallet_raw, source_wallet, target_wallet, source_file, fingerprint,
-                    idempotency_key
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    idempotency_key, subcategory
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     timestamp_iso,
@@ -731,6 +829,7 @@ def insert_transactions(
                     row_source,
                     fp,
                     idem_key,
+                    str(row.get("subcategory") or "").strip(),
                 ),
             )
             if cur.rowcount == 1:
@@ -757,6 +856,7 @@ def fetch_transactions(
     tx_type: str | None = None,
     category: str | None = None,
     search_memo: str | None = None,
+    account_id: int | None = None,
     db_path: Path | str | None = None,
 ) -> list[dict[str, Any]]:
     """Query transactions ordered newest-first with stable tie ordering."""
@@ -773,6 +873,12 @@ def fetch_transactions(
     if wallet and wallet != "Semua":
         clauses.append("(source_wallet = ? OR target_wallet = ?)")
         params.extend([wallet, wallet])
+    if account_id is not None:
+        clauses.append(
+            "(source_wallet IN (SELECT name FROM wallets WHERE COALESCE(account_id, 1) = ?) "
+            "OR target_wallet IN (SELECT name FROM wallets WHERE COALESCE(account_id, 1) = ?))"
+        )
+        params.extend([int(account_id), int(account_id)])
     if tx_type and tx_type != "Semua":
         clauses.append("type = ?")
         params.append(tx_type)
@@ -785,8 +891,9 @@ def fetch_transactions(
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     sql = f"""
-        SELECT id, timestamp, type, category, amount, currency, memo,
-               wallet_raw, source_wallet, target_wallet, source_file, fingerprint, created_at
+        SELECT id, timestamp, type, category, COALESCE(subcategory, '') AS subcategory,
+               amount, currency, memo, wallet_raw, source_wallet, target_wallet,
+               source_file, fingerprint, created_at
         FROM transactions
         {where_sql}
         ORDER BY timestamp DESC, id ASC
@@ -825,10 +932,11 @@ def update_transaction(
         fp = compute_fingerprint(timestamp_iso, amount_norm, wallet_norm, memo)
 
         _ensure_wallets_exist(conn, {w for w in (src_wallet, dst_wallet) if w})
+        subcat = str(merged.get("subcategory") or "").strip()
         conn.execute(
             """
             UPDATE transactions
-            SET timestamp = ?, type = ?, category = ?, amount = ?, currency = ?,
+            SET timestamp = ?, type = ?, category = ?, subcategory = ?, amount = ?, currency = ?,
                 memo = ?, wallet_raw = ?, source_wallet = ?, target_wallet = ?, fingerprint = ?
             WHERE id = ?
             """,
@@ -836,6 +944,7 @@ def update_transaction(
                 timestamp_iso,
                 tx_type,
                 category,
+                subcat,
                 amount_norm,
                 currency,
                 memo,
@@ -908,19 +1017,44 @@ def delete_transaction(tx_id: int, db_path: Path | str | None = None) -> bool:
 
 
 def fetch_wallets(
-    active_only: bool = False, db_path: Path | str | None = None
+    active_only: bool = False,
+    include_archived: bool = True,
+    account_id: int | None = None,
+    db_path: Path | str | None = None,
 ) -> list[dict[str, Any]]:
-    """Return all configured wallets."""
+    """Return configured wallets ordered by sort_order then id."""
     init_db(db_path)
+    clauses: list[str] = []
+    params: list[Any] = []
+    if active_only:
+        clauses.append("is_active = 1 AND COALESCE(is_archived, 0) = 0")
+    elif not include_archived:
+        clauses.append("COALESCE(is_archived, 0) = 0")
+    if account_id is not None:
+        clauses.append("COALESCE(account_id, 1) = ?")
+        params.append(int(account_id))
+    where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     sql = (
         "SELECT id, name, initial_balance, is_active, "
-        "COALESCE(color, '#0F766E') AS color, COALESCE(icon, 'wallet') AS icon FROM wallets"
+        "COALESCE(color, '#0F766E') AS color, COALESCE(icon, 'wallet') AS icon, "
+        "COALESCE(account_id, 1) AS account_id, "
+        "COALESCE(exclude_from_balance, 0) AS exclude_from_balance, "
+        "COALESCE(is_archived, 0) AS is_archived, "
+        "COALESCE(sort_order, 0) AS sort_order "
+        f"FROM wallets{where_sql} ORDER BY COALESCE(sort_order, 0) ASC, id ASC"
     )
-    if active_only:
-        sql += " WHERE is_active = 1"
-    sql += " ORDER BY id ASC"
     with get_connection(db_path) as conn:
-        return [dict(r) for r in conn.execute(sql).fetchall()]
+        return [
+            {
+                **dict(r),
+                "is_active": bool(r["is_active"]),
+                "exclude_from_balance": bool(r["exclude_from_balance"]),
+                "is_archived": bool(r["is_archived"]),
+                "account_id": int(r["account_id"] or 1),
+                "sort_order": int(r["sort_order"] or 0),
+            }
+            for r in conn.execute(sql, params).fetchall()
+        ]
 
 
 def upsert_wallet(
@@ -929,9 +1063,13 @@ def upsert_wallet(
     is_active: bool = True,
     color: str | None = None,
     icon: str | None = None,
+    account_id: int | None = None,
+    exclude_from_balance: bool | None = None,
+    is_archived: bool | None = None,
+    sort_order: int | None = None,
     db_path: Path | str | None = None,
 ) -> None:
-    """Create or update a wallet with optional color and icon template."""
+    """Create or update a wallet with optional color, icon, account, archive, exclude & order."""
     init_db(db_path)
     clean_name = name.strip()
     if not clean_name:
@@ -942,15 +1080,37 @@ def upsert_wallet(
 
     with get_connection(db_path) as conn:
         existing = conn.execute(
-            "SELECT id, color, icon FROM wallets WHERE name = ?", (clean_name,)
+            """
+            SELECT id, color, icon, COALESCE(account_id, 1) AS account_id,
+                   COALESCE(exclude_from_balance, 0) AS exclude_from_balance,
+                   COALESCE(is_archived, 0) AS is_archived,
+                   COALESCE(sort_order, 0) AS sort_order
+            FROM wallets WHERE name = ?
+            """,
+            (clean_name,),
         ).fetchone()
         if existing is None:
+            max_order = int(
+                conn.execute("SELECT COALESCE(MAX(sort_order), -1) FROM wallets").fetchone()[0]
+            )
             conn.execute(
                 """
-                INSERT INTO wallets (name, initial_balance, is_active, color, icon)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO wallets (
+                    name, initial_balance, is_active, color, icon,
+                    account_id, exclude_from_balance, is_archived, sort_order
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (clean_name, float(initial_balance), int(bool(is_active)), res_color, res_icon),
+                (
+                    clean_name,
+                    float(initial_balance),
+                    int(bool(is_active)),
+                    res_color,
+                    res_icon,
+                    int(account_id) if account_id is not None else 1,
+                    int(bool(exclude_from_balance)) if exclude_from_balance is not None else 0,
+                    int(bool(is_archived)) if is_archived is not None else 0,
+                    int(sort_order) if sort_order is not None else max_order + 1,
+                ),
             )
         else:
             keep_color = (
@@ -963,13 +1123,36 @@ def upsert_wallet(
                 if icon is not None and str(icon).strip()
                 else (existing["icon"] or def_i)
             )
+            keep_acc = int(account_id) if account_id is not None else int(existing["account_id"] or 1)
+            keep_exc = (
+                int(bool(exclude_from_balance))
+                if exclude_from_balance is not None
+                else int(existing["exclude_from_balance"] or 0)
+            )
+            keep_arch = (
+                int(bool(is_archived))
+                if is_archived is not None
+                else int(existing["is_archived"] or 0)
+            )
+            keep_order = int(sort_order) if sort_order is not None else int(existing["sort_order"] or 0)
             conn.execute(
                 """
                 UPDATE wallets
-                SET initial_balance = ?, is_active = ?, color = ?, icon = ?
+                SET initial_balance = ?, is_active = ?, color = ?, icon = ?,
+                    account_id = ?, exclude_from_balance = ?, is_archived = ?, sort_order = ?
                 WHERE id = ?
                 """,
-                (float(initial_balance), int(bool(is_active)), keep_color, keep_icon, existing["id"]),
+                (
+                    float(initial_balance),
+                    int(bool(is_active)),
+                    keep_color,
+                    keep_icon,
+                    keep_acc,
+                    keep_exc,
+                    keep_arch,
+                    keep_order,
+                    existing["id"],
+                ),
             )
 
 
@@ -979,13 +1162,24 @@ def update_wallet(
     is_active: bool,
     color: str | None = None,
     icon: str | None = None,
+    account_id: int | None = None,
+    exclude_from_balance: bool | None = None,
+    is_archived: bool | None = None,
+    sort_order: int | None = None,
     db_path: Path | str | None = None,
 ) -> None:
-    """Update wallet initial balance, active flag, and optional color/icon template."""
+    """Update wallet initial balance, active flag, style, account, archive, exclude & order."""
     init_db(db_path)
     with get_connection(db_path) as conn:
         existing = conn.execute(
-            "SELECT color, icon FROM wallets WHERE id = ?", (wallet_id,)
+            """
+            SELECT color, icon, COALESCE(account_id, 1) AS account_id,
+                   COALESCE(exclude_from_balance, 0) AS exclude_from_balance,
+                   COALESCE(is_archived, 0) AS is_archived,
+                   COALESCE(sort_order, 0) AS sort_order
+            FROM wallets WHERE id = ?
+            """,
+            (wallet_id,),
         ).fetchone()
         if existing is None:
             return
@@ -999,10 +1193,54 @@ def update_wallet(
             if icon is not None
             else (existing["icon"] or "wallet")
         )
-        conn.execute(
-            "UPDATE wallets SET initial_balance = ?, is_active = ?, color = ?, icon = ? WHERE id = ?",
-            (float(initial_balance), int(bool(is_active)), new_color, new_icon, wallet_id),
+        new_acc = int(account_id) if account_id is not None else int(existing["account_id"] or 1)
+        new_exc = (
+            int(bool(exclude_from_balance))
+            if exclude_from_balance is not None
+            else int(existing["exclude_from_balance"] or 0)
         )
+        new_arch = (
+            int(bool(is_archived))
+            if is_archived is not None
+            else int(existing["is_archived"] or 0)
+        )
+        new_order = int(sort_order) if sort_order is not None else int(existing["sort_order"] or 0)
+        conn.execute(
+            """
+            UPDATE wallets
+            SET initial_balance = ?, is_active = ?, color = ?, icon = ?,
+                account_id = ?, exclude_from_balance = ?, is_archived = ?, sort_order = ?
+            WHERE id = ?
+            """,
+            (
+                float(initial_balance),
+                int(bool(is_active)),
+                new_color,
+                new_icon,
+                new_acc,
+                new_exc,
+                new_arch,
+                new_order,
+                wallet_id,
+            ),
+        )
+
+
+def reorder_wallets(ordered_ids: list[int], db_path: Path | str | None = None) -> None:
+    """Persist wallet display order, placing unlisted wallets after ordered_ids."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        ordered_int = [int(wid) for wid in ordered_ids]
+        ordered_set = set(ordered_int)
+        all_ids = [
+            int(r[0])
+            for r in conn.execute(
+                "SELECT id FROM wallets ORDER BY COALESCE(sort_order, 0) ASC, id ASC"
+            ).fetchall()
+        ]
+        full_order = ordered_int + [wid for wid in all_ids if wid not in ordered_set]
+        for idx, wid in enumerate(full_order):
+            conn.execute("UPDATE wallets SET sort_order = ? WHERE id = ?", (idx, wid))
 
 
 def fetch_category_rules(db_path: Path | str | None = None) -> list[dict[str, Any]]:
@@ -1147,16 +1385,26 @@ def resolve_known_category(
     return lookup.get(clean.lower(), "Others")
 
 
+def _default_category_type(name: str) -> str:
+    low = (name or "").strip().lower()
+    if any(k in low for k in ("savings interest", "bunga", "gaji", "salary", "bonus", "cash advance", "penjualan")):
+        return "INCOME"
+    return "EXPENSE"
+
+
 def fetch_custom_categories(db_path: Path | str | None = None) -> list[dict[str, Any]]:
-    """Return categories stored with custom metadata ordered alphabetically."""
+    """Return categories stored with custom metadata ordered by sort_order then name."""
     init_db(db_path)
     with get_connection(db_path) as conn:
         rows = conn.execute(
             """
             SELECT id, name, COALESCE(color, '#0F766E') AS color,
-                   COALESCE(icon, 'tag') AS icon, created_at
+                   COALESCE(icon, 'tag') AS icon,
+                   COALESCE(type, 'EXPENSE') AS type,
+                   COALESCE(sort_order, 0) AS sort_order,
+                   created_at
             FROM categories
-            ORDER BY LOWER(name) ASC
+            ORDER BY COALESCE(sort_order, 0) ASC, LOWER(name) ASC
             """
         ).fetchall()
     return [dict(r) for r in rows]
@@ -1166,9 +1414,11 @@ def upsert_category(
     name: str,
     color: str | None = None,
     icon: str | None = None,
+    cat_type: str | None = None,
+    sort_order: int | None = None,
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Register or update a category (with optional color & icon) so it appears in all dropdowns."""
+    """Register or update a category (with optional color, icon, type & sort_order)."""
     init_db(db_path)
     clean_name = (name or "").strip()
     if not clean_name or clean_name == "__UNLISTED__":
@@ -1181,18 +1431,31 @@ def upsert_category(
     canonical = lookup.get(clean_name.lower(), clean_name)
 
     def_c, def_i = default_category_style(canonical)
+    def_t = _default_category_type(canonical)
     res_color = normalize_wallet_color(color, fallback=def_c)
     res_icon = normalize_category_icon(icon, fallback=def_i)
+    res_type: str | None = None
+    if cat_type is not None and str(cat_type).strip():
+        ct = str(cat_type).strip().upper()
+        if ct not in ("EXPENSE", "INCOME"):
+            raise ValueError("Tipe kategori harus 'EXPENSE' atau 'INCOME'.")
+        res_type = ct
 
     with get_connection(db_path) as conn:
         existing = conn.execute(
-            "SELECT id, color, icon FROM categories WHERE LOWER(name) = LOWER(?)",
+            """
+            SELECT id, color, icon, COALESCE(type, 'EXPENSE') AS type,
+                   COALESCE(sort_order, 0) AS sort_order
+            FROM categories WHERE LOWER(name) = LOWER(?)
+            """,
             (canonical,),
         ).fetchone()
         if existing is None:
+            final_type = res_type or def_t
+            final_order = int(sort_order) if sort_order is not None else 0
             conn.execute(
-                "INSERT INTO categories (name, color, icon) VALUES (?, ?, ?)",
-                (canonical, res_color, res_icon),
+                "INSERT INTO categories (name, color, icon, type, sort_order) VALUES (?, ?, ?, ?, ?)",
+                (canonical, res_color, res_icon, final_type, final_order),
             )
             final_color, final_icon = res_color, res_icon
         else:
@@ -1206,21 +1469,147 @@ def upsert_category(
                 if icon is not None and str(icon).strip()
                 else (existing["icon"] or def_i)
             )
-            conn.execute(
-                "UPDATE categories SET color = ?, icon = ? WHERE id = ?",
-                (final_color, final_icon, existing["id"]),
+            final_type = res_type or (str(existing["type"] or def_t).upper())
+            final_order = (
+                int(sort_order)
+                if sort_order is not None
+                else int(existing["sort_order"] or 0)
             )
-    return {"name": canonical, "color": final_color, "icon": final_icon}
+            conn.execute(
+                "UPDATE categories SET color = ?, icon = ?, type = ?, sort_order = ? WHERE id = ?",
+                (final_color, final_icon, final_type, final_order, existing["id"]),
+            )
+    return {
+        "name": canonical,
+        "color": final_color,
+        "icon": final_icon,
+        "type": final_type,
+        "sort_order": final_order,
+    }
 
 
 def update_category_style(
     name: str,
     color: str | None = None,
     icon: str | None = None,
+    cat_type: str | None = None,
+    sort_order: int | None = None,
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Update color and/or icon template for any non-Transfer category (including Others)."""
-    return upsert_category(name, color=color, icon=icon, db_path=db_path)
+    """Update color, icon, type, and/or sort_order for any non-Transfer category."""
+    return upsert_category(
+        name, color=color, icon=icon, cat_type=cat_type, sort_order=sort_order, db_path=db_path
+    )
+
+
+def reorder_categories(ordered_names: list[str], db_path: Path | str | None = None) -> None:
+    """Persist display sort_order for categories by name."""
+    init_db(db_path)
+    for idx, raw_name in enumerate(ordered_names):
+        name = (raw_name or "").strip()
+        if not name or name.lower() == "transfer":
+            continue
+        upsert_category(name, sort_order=idx, db_path=db_path)
+
+
+def fetch_subcategories(
+    category_name: str | None = None,
+    db_path: Path | str | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch subcategories optionally filtered by parent category_name."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        if category_name and category_name.strip():
+            rows = conn.execute(
+                """
+                SELECT id, category_id, category_name, name, COALESCE(sort_order, 0) AS sort_order
+                FROM subcategories
+                WHERE LOWER(category_name) = LOWER(?)
+                ORDER BY COALESCE(sort_order, 0) ASC, id ASC
+                """,
+                (category_name.strip(),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT id, category_id, category_name, name, COALESCE(sort_order, 0) AS sort_order
+                FROM subcategories
+                ORDER BY LOWER(category_name) ASC, COALESCE(sort_order, 0) ASC, id ASC
+                """
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def create_subcategory(
+    category_name: str,
+    name: str,
+    sort_order: int = 0,
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Create a subcategory under a parent category."""
+    init_db(db_path)
+    clean_cat = (category_name or "").strip()
+    clean_sub = (name or "").strip()
+    if not clean_cat or not clean_sub:
+        raise ValueError("Nama kategori dan subkategori wajib diisi.")
+    with get_connection(db_path) as conn:
+        cat_row = conn.execute(
+            "SELECT id, name FROM categories WHERE LOWER(name) = LOWER(?)", (clean_cat,)
+        ).fetchone()
+        cat_id = int(cat_row["id"]) if cat_row is not None else None
+        canonical_cat = str(cat_row["name"]) if cat_row is not None else clean_cat
+        conn.execute(
+            """
+            INSERT INTO subcategories (category_id, category_name, name, sort_order)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(category_name, name) DO UPDATE SET sort_order = excluded.sort_order
+            """,
+            (cat_id, canonical_cat, clean_sub, int(sort_order)),
+        )
+        row = conn.execute(
+            """
+            SELECT id, category_id, category_name, name, COALESCE(sort_order, 0) AS sort_order
+            FROM subcategories
+            WHERE category_name = ? AND name = ?
+            """,
+            (canonical_cat, clean_sub),
+        ).fetchone()
+    return dict(row)
+
+
+def update_subcategory(
+    sub_id: int,
+    name: str | None = None,
+    sort_order: int | None = None,
+    db_path: Path | str | None = None,
+) -> dict[str, Any] | None:
+    """Update name or sort_order of an existing subcategory."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        existing = conn.execute(
+            "SELECT * FROM subcategories WHERE id = ?", (sub_id,)
+        ).fetchone()
+        if existing is None:
+            return None
+        new_name = name.strip() if name is not None and name.strip() else str(existing["name"])
+        new_order = int(sort_order) if sort_order is not None else int(existing["sort_order"] or 0)
+        conn.execute(
+            "UPDATE subcategories SET name = ?, sort_order = ? WHERE id = ?",
+            (new_name, new_order, sub_id),
+        )
+        row = conn.execute(
+            "SELECT id, category_id, category_name, name, COALESCE(sort_order, 0) AS sort_order FROM subcategories WHERE id = ?",
+            (sub_id,),
+        ).fetchone()
+    return dict(row)
+
+
+def delete_subcategory(sub_id: int, db_path: Path | str | None = None) -> bool:
+    """Delete a subcategory by ID."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM subcategories WHERE id = ?", (sub_id,))
+        return cur.rowcount > 0
 
 
 def fetch_category_styles(db_path: Path | str | None = None) -> dict[str, dict[str, str]]:
@@ -1270,8 +1659,31 @@ def fetch_categories_with_stats(
     tx_where = " AND ".join(tx_clauses)
     stats_by_cat: dict[str, dict[str, Any]] = {}
     rule_counts: dict[str, int] = {}
+    meta_by_cat: dict[str, dict[str, Any]] = {}
+    subs_by_cat: dict[str, list[dict[str, Any]]] = {}
 
     with get_connection(db_path) as conn:
+        for r in conn.execute(
+            """
+            SELECT name, COALESCE(type, '') AS type, COALESCE(sort_order, 0) AS sort_order
+            FROM categories
+            """
+        ).fetchall():
+            meta_by_cat[str(r["name"]).strip().lower()] = {
+                "type": str(r["type"]).strip().upper(),
+                "sort_order": int(r["sort_order"] or 0),
+            }
+
+        for r in conn.execute(
+            """
+            SELECT id, category_id, category_name, name, COALESCE(sort_order, 0) AS sort_order
+            FROM subcategories
+            ORDER BY COALESCE(sort_order, 0) ASC, id ASC
+            """
+        ).fetchall():
+            ck = str(r["category_name"]).strip().lower()
+            subs_by_cat.setdefault(ck, []).append(dict(r))
+
         tx_rows = conn.execute(
             f"""
             SELECT
@@ -1305,6 +1717,7 @@ def fetch_categories_with_stats(
     for cat in known:
         key = cat.lower()
         st = stats_by_cat.get(key, {})
+        meta = meta_by_cat.get(key, {})
         total_exp = float(st.get("total_expense", 0.0))
         total_inc = float(st.get("total_income", 0.0))
         share = (
@@ -1313,11 +1726,15 @@ def fetch_categories_with_stats(
             else 0.0
         )
         style = styles.get(cat, {"color": "#0F766E", "icon": "tag"})
+        inferred_type = meta.get("type") or _default_category_type(cat)
         items.append(
             {
                 "name": cat,
                 "color": style["color"],
                 "icon": style["icon"],
+                "type": inferred_type,
+                "sort_order": int(meta.get("sort_order", 0)),
+                "subcategories": subs_by_cat.get(key, []),
                 "tx_count": int(st.get("tx_count", 0)),
                 "expense_count": int(st.get("expense_count", 0)),
                 "income_count": int(st.get("income_count", 0)),
@@ -1329,6 +1746,7 @@ def fetch_categories_with_stats(
                 "is_deletable": key != "others",
             }
         )
+    items.sort(key=lambda x: (x["sort_order"], x["name"].lower()))
     return items
 
 
@@ -1414,3 +1832,200 @@ def delete_app_setting(key: str, db_path: Path | str | None = None) -> None:
     init_db(db_path)
     with get_connection(db_path) as conn:
         conn.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+
+
+def get_preferences(db_path: Path | str | None = None) -> dict[str, Any]:
+    """Return all user configuration preferences merged with defaults (excluding auth secrets)."""
+    init_db(db_path)
+    raw: dict[str, str] = dict(DEFAULT_PREFERENCES)
+    with get_connection(db_path) as conn:
+        for row in conn.execute("SELECT key, value FROM app_settings").fetchall():
+            k = str(row["key"])
+            if k in _SENSITIVE_SETTING_KEYS:
+                continue
+            raw[k] = str(row["value"])
+
+    try:
+        fdm = min(28, max(1, int(raw.get("first_day_of_month", "1"))))
+    except ValueError:
+        fdm = 1
+
+    return {
+        "carry_over": raw.get("carry_over", "0") == "1",
+        "ignore_future_balance": raw.get("ignore_future_balance", "0") == "1",
+        "first_day_of_week": raw.get("first_day_of_week", "Monday") if raw.get("first_day_of_week") in ("Monday", "Sunday") else "Monday",
+        "first_day_of_month": fdm,
+        "startup_screen": raw.get("startup_screen", "transaction"),
+        "language": raw.get("language", "id") if raw.get("language") in ("id", "en") else "id",
+        "smart_reminder": raw.get("smart_reminder", "1") == "1",
+        "income_color": raw.get("income_color", "#059669"),
+        "expense_color": raw.get("expense_color", "#DC2626"),
+        "keyboard_zero_mode": raw.get("keyboard_zero_mode", "none") if raw.get("keyboard_zero_mode") in ("none", "000") else "none",
+        "currency": raw.get("currency", "IDR") or "IDR",
+        "currency_format": raw.get("currency_format", "Rp 1.000.000"),
+    }
+
+
+def update_preferences(
+    updates: dict[str, Any], db_path: Path | str | None = None
+) -> dict[str, Any]:
+    """Persist user configuration preferences into app_settings (never touches auth keys)."""
+    init_db(db_path)
+    bool_keys = {"carry_over", "ignore_future_balance", "smart_reminder"}
+    allowed_keys = set(DEFAULT_PREFERENCES.keys())
+    with get_connection(db_path) as conn:
+        for k, v in updates.items():
+            if k not in allowed_keys or k in _SENSITIVE_SETTING_KEYS:
+                continue
+            if k in bool_keys:
+                val_str = "1" if bool(v) else "0"
+            elif k == "first_day_of_month":
+                val_str = str(min(28, max(1, int(v))))
+            elif k in ("income_color", "expense_color"):
+                val_str = normalize_wallet_color(str(v), fallback=DEFAULT_PREFERENCES[k])
+            else:
+                val_str = str(v).strip()
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (k, val_str),
+            )
+    return get_preferences(db_path=db_path)
+
+
+def fetch_accounts(db_path: Path | str | None = None) -> list[dict[str, Any]]:
+    """List all accounts ordered by sort_order then id."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, name, COALESCE(sort_order, 0) AS sort_order,
+                   COALESCE(is_default, 0) AS is_default, created_at
+            FROM accounts
+            ORDER BY COALESCE(sort_order, 0) ASC, id ASC
+            """
+        ).fetchall()
+    return [
+        {
+            "id": int(r["id"]),
+            "name": str(r["name"]),
+            "sort_order": int(r["sort_order"] or 0),
+            "is_default": bool(r["is_default"]),
+            "created_at": str(r["created_at"]),
+        }
+        for r in rows
+    ]
+
+
+def create_account(
+    name: str,
+    is_default: bool = False,
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Create a new account."""
+    init_db(db_path)
+    clean = (name or "").strip()
+    if not clean:
+        raise ValueError("Nama akun tidak boleh kosong.")
+    with get_connection(db_path) as conn:
+        max_order = int(
+            conn.execute("SELECT COALESCE(MAX(sort_order), -1) FROM accounts").fetchone()[0]
+        )
+        if is_default:
+            conn.execute("UPDATE accounts SET is_default = 0")
+        cur = conn.execute(
+            "INSERT INTO accounts (name, sort_order, is_default) VALUES (?, ?, ?)",
+            (clean, max_order + 1, int(bool(is_default))),
+        )
+        row = conn.execute(
+            "SELECT id, name, sort_order, is_default, created_at FROM accounts WHERE id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+    return {
+        "id": int(row["id"]),
+        "name": str(row["name"]),
+        "sort_order": int(row["sort_order"] or 0),
+        "is_default": bool(row["is_default"]),
+        "created_at": str(row["created_at"]),
+    }
+
+
+def update_account(
+    account_id: int,
+    name: str | None = None,
+    is_default: bool | None = None,
+    sort_order: int | None = None,
+    db_path: Path | str | None = None,
+) -> dict[str, Any] | None:
+    """Update an existing account."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        existing = conn.execute(
+            "SELECT * FROM accounts WHERE id = ?", (account_id,)
+        ).fetchone()
+        if existing is None:
+            return None
+        new_name = name.strip() if name is not None and name.strip() else str(existing["name"])
+        new_order = int(sort_order) if sort_order is not None else int(existing["sort_order"] or 0)
+        new_default = bool(existing["is_default"]) if is_default is None else bool(is_default)
+        if new_default:
+            conn.execute("UPDATE accounts SET is_default = 0")
+        conn.execute(
+            "UPDATE accounts SET name = ?, sort_order = ?, is_default = ? WHERE id = ?",
+            (new_name, new_order, int(new_default), account_id),
+        )
+        row = conn.execute(
+            "SELECT id, name, sort_order, is_default, created_at FROM accounts WHERE id = ?",
+            (account_id,),
+        ).fetchone()
+    return {
+        "id": int(row["id"]),
+        "name": str(row["name"]),
+        "sort_order": int(row["sort_order"] or 0),
+        "is_default": bool(row["is_default"]),
+        "created_at": str(row["created_at"]),
+    }
+
+
+def reorder_accounts(ordered_ids: list[int], db_path: Path | str | None = None) -> None:
+    """Persist display sort_order for accounts."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        for idx, aid in enumerate(ordered_ids):
+            conn.execute("UPDATE accounts SET sort_order = ? WHERE id = ?", (idx, int(aid)))
+
+
+def delete_account(account_id: int, db_path: Path | str | None = None) -> bool:
+    """Delete an account if at least one other account remains; reassign wallets safely."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        total = int(conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0])
+        if total <= 1:
+            raise ValueError("Minimal harus ada 1 akun aktif.")
+        existing = conn.execute(
+            "SELECT id, is_default FROM accounts WHERE id = ?", (account_id,)
+        ).fetchone()
+        if existing is None:
+            return False
+        fallback = conn.execute(
+            "SELECT id FROM accounts WHERE id != ? ORDER BY is_default DESC, sort_order ASC, id ASC LIMIT 1",
+            (account_id,),
+        ).fetchone()
+        fallback_id = int(fallback["id"])
+        conn.execute(
+            "UPDATE wallets SET account_id = ? WHERE account_id = ?",
+            (fallback_id, account_id),
+        )
+        conn.execute(
+            "UPDATE goals SET account_id = ? WHERE account_id = ?",
+            (fallback_id, account_id),
+        )
+        conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+        if bool(existing["is_default"]):
+            conn.execute("UPDATE accounts SET is_default = 1 WHERE id = ?", (fallback_id,))
+    return True

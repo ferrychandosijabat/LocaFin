@@ -49,9 +49,14 @@ def upsert_category_budget(
     month_key: str,
     limit_amount: float,
     rollover_enabled: bool = False,
+    name: str = "",
+    color: str = "#0F766E",
+    period: str = "MONTHLY",
+    day_of_month: int = 1,
+    is_fix_spending: bool = False,
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Create or update a monthly budget limit for a category."""
+    """Create or update a monthly budget limit (variable or fix spending) for a category."""
     resolved = db_path or DEFAULT_DB_PATH
     init_db(resolved)
     clean_cat = (category or "").strip()
@@ -61,21 +66,49 @@ def upsert_category_budget(
     limit_val = float(limit_amount)
     if limit_val <= 0:
         raise ValueError("limit_amount must be greater than 0.")
+    clean_period = (period or "MONTHLY").strip().upper()
+    if clean_period not in ("WEEKLY", "MONTHLY", "YEARLY"):
+        clean_period = "MONTHLY"
+    dom = min(31, max(1, int(day_of_month or 1)))
+    clean_name = (name or "").strip()
+    clean_color = (color or "#0F766E").strip() or "#0F766E"
 
     with get_connection(resolved) as conn:
         conn.execute(
             """
-            INSERT INTO category_budgets (category, month_key, limit_amount, rollover_enabled)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO category_budgets (
+                category, month_key, limit_amount, rollover_enabled,
+                name, color, period, day_of_month, is_fix_spending
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(category, month_key) DO UPDATE SET
                 limit_amount = excluded.limit_amount,
-                rollover_enabled = excluded.rollover_enabled
+                rollover_enabled = excluded.rollover_enabled,
+                name = excluded.name,
+                color = excluded.color,
+                period = excluded.period,
+                day_of_month = excluded.day_of_month,
+                is_fix_spending = excluded.is_fix_spending
             """,
-            (clean_cat, mk, limit_val, int(bool(rollover_enabled))),
+            (
+                clean_cat,
+                mk,
+                limit_val,
+                int(bool(rollover_enabled)),
+                clean_name,
+                clean_color,
+                clean_period,
+                dom,
+                int(bool(is_fix_spending)),
+            ),
         )
         row = conn.execute(
             """
-            SELECT id, category, month_key, limit_amount, rollover_enabled
+            SELECT id, category, month_key, limit_amount, rollover_enabled,
+                   COALESCE(name, '') AS name, COALESCE(color, '#0F766E') AS color,
+                   COALESCE(period, 'MONTHLY') AS period,
+                   COALESCE(day_of_month, 1) AS day_of_month,
+                   COALESCE(is_fix_spending, 0) AS is_fix_spending
             FROM category_budgets
             WHERE category = ? AND month_key = ?
             """,
@@ -87,6 +120,11 @@ def upsert_category_budget(
         "month_key": row["month_key"],
         "limit_amount": float(row["limit_amount"]),
         "rollover_enabled": bool(row["rollover_enabled"]),
+        "name": str(row["name"] or ""),
+        "color": str(row["color"] or "#0F766E"),
+        "period": str(row["period"] or "MONTHLY"),
+        "day_of_month": int(row["day_of_month"] or 1),
+        "is_fix_spending": bool(row["is_fix_spending"]),
     }
 
 
@@ -109,10 +147,14 @@ def list_category_budgets(
     with get_connection(resolved) as conn:
         rows = conn.execute(
             """
-            SELECT id, category, month_key, limit_amount, rollover_enabled
+            SELECT id, category, month_key, limit_amount, rollover_enabled,
+                   COALESCE(name, '') AS name, COALESCE(color, '#0F766E') AS color,
+                   COALESCE(period, 'MONTHLY') AS period,
+                   COALESCE(day_of_month, 1) AS day_of_month,
+                   COALESCE(is_fix_spending, 0) AS is_fix_spending
             FROM category_budgets
             WHERE month_key = ?
-            ORDER BY category ASC
+            ORDER BY COALESCE(is_fix_spending, 0) ASC, category ASC
             """,
             (mk,),
         ).fetchall()
@@ -123,6 +165,11 @@ def list_category_budgets(
             "month_key": r["month_key"],
             "limit_amount": float(r["limit_amount"]),
             "rollover_enabled": bool(r["rollover_enabled"]),
+            "name": str(r["name"] or ""),
+            "color": str(r["color"] or "#0F766E"),
+            "period": str(r["period"] or "MONTHLY"),
+            "day_of_month": int(r["day_of_month"] or 1),
+            "is_fix_spending": bool(r["is_fix_spending"]),
         }
         for r in rows
     ]
@@ -140,10 +187,14 @@ def get_monthly_budget_status(
     with get_connection(resolved) as conn:
         budget_rows = conn.execute(
             """
-            SELECT id, category, month_key, limit_amount, rollover_enabled
+            SELECT id, category, month_key, limit_amount, rollover_enabled,
+                   COALESCE(name, '') AS name, COALESCE(color, '#0F766E') AS color,
+                   COALESCE(period, 'MONTHLY') AS period,
+                   COALESCE(day_of_month, 1) AS day_of_month,
+                   COALESCE(is_fix_spending, 0) AS is_fix_spending
             FROM category_budgets
             WHERE month_key = ?
-            ORDER BY category ASC
+            ORDER BY COALESCE(is_fix_spending, 0) ASC, category ASC
             """,
             (mk,),
         ).fetchall()
@@ -212,6 +263,7 @@ def get_monthly_budget_status(
         total_effective_limit += effective_limit
         total_spent_budgeted += spent
 
+        is_fix = bool(row["is_fix_spending"])
         items.append(
             {
                 "id": row["id"],
@@ -225,8 +277,20 @@ def get_monthly_budget_status(
                 "remaining_amount": round_money(remaining),
                 "utilization_pct": pct_rounded,
                 "status": status,
+                "name": str(row["name"] or ""),
+                "color": str(row["color"] or "#0F766E"),
+                "period": str(row["period"] or "MONTHLY"),
+                "day_of_month": int(row["day_of_month"] or 1),
+                "is_fix_spending": is_fix,
             }
         )
+
+    variable_items = [it for it in items if not it["is_fix_spending"]]
+    fix_items = [it for it in items if it["is_fix_spending"]]
+    variable_limit = sum((to_decimal(it["effective_limit"]) for it in variable_items), Decimal("0"))
+    variable_spent = sum((to_decimal(it["spent_amount"]) for it in variable_items), Decimal("0"))
+    fix_limit = sum((to_decimal(it["effective_limit"]) for it in fix_items), Decimal("0"))
+    fix_spent = sum((to_decimal(it["spent_amount"]) for it in fix_items), Decimal("0"))
 
     unbudgeted = [
         {"category": cat, "spent_amount": round_money(amt)}
@@ -243,6 +307,12 @@ def get_monthly_budget_status(
     return {
         "month_key": mk,
         "items": items,
+        "variable_items": variable_items,
+        "fix_spending_items": fix_items,
+        "variable_limit": round_money(variable_limit),
+        "variable_spent": round_money(variable_spent),
+        "fix_spending_limit": round_money(fix_limit),
+        "fix_spending_spent": round_money(fix_spent),
         "unbudgeted_expenses": unbudgeted,
         "total_limit": round_money(total_limit),
         "total_effective_limit": round_money(total_effective_limit),
@@ -274,7 +344,11 @@ def copy_previous_month_budgets(
     with get_connection(resolved) as conn:
         prev_rows = conn.execute(
             """
-            SELECT category, limit_amount, rollover_enabled
+            SELECT category, limit_amount, rollover_enabled,
+                   COALESCE(name, '') AS name, COALESCE(color, '#0F766E') AS color,
+                   COALESCE(period, 'MONTHLY') AS period,
+                   COALESCE(day_of_month, 1) AS day_of_month,
+                   COALESCE(is_fix_spending, 0) AS is_fix_spending
             FROM category_budgets
             WHERE month_key = ?
             ORDER BY category ASC
@@ -306,13 +380,31 @@ def copy_previous_month_budgets(
             )
             conn.execute(
                 """
-                INSERT INTO category_budgets (category, month_key, limit_amount, rollover_enabled)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO category_budgets (
+                    category, month_key, limit_amount, rollover_enabled,
+                    name, color, period, day_of_month, is_fix_spending
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(category, month_key) DO UPDATE SET
                     limit_amount = excluded.limit_amount,
-                    rollover_enabled = excluded.rollover_enabled
+                    rollover_enabled = excluded.rollover_enabled,
+                    name = excluded.name,
+                    color = excluded.color,
+                    period = excluded.period,
+                    day_of_month = excluded.day_of_month,
+                    is_fix_spending = excluded.is_fix_spending
                 """,
-                (cat, mk, float(row["limit_amount"]), roll_flag),
+                (
+                    cat,
+                    mk,
+                    float(row["limit_amount"]),
+                    roll_flag,
+                    str(row["name"] or ""),
+                    str(row["color"] or "#0F766E"),
+                    str(row["period"] or "MONTHLY"),
+                    int(row["day_of_month"] or 1),
+                    int(bool(row["is_fix_spending"])),
+                ),
             )
             copied_count += 1
 

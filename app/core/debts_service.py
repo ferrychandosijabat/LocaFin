@@ -47,6 +47,8 @@ def _format_debt(row: Any, payments: list[dict[str, Any]] | None = None) -> dict
         "due_date": _to_optional_date(row["due_date"]),
         "status": row["status"],
         "memo": row["memo"] or "",
+        "color": str(row["color"] or "#0F766E") if "color" in row.keys() else "#0F766E",
+        "donot_use_wallet": bool(row["donot_use_wallet"]) if "donot_use_wallet" in row.keys() else False,
         "created_at": str(row["created_at"]),
         "payments": payments or [],
     }
@@ -60,6 +62,9 @@ def create_debt(
     remaining_amount: float | None = None,
     due_date: str | None = None,
     memo: str = "",
+    color: str = "#0F766E",
+    donot_use_wallet: bool = False,
+    created_at: str | None = None,
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Create a debt or receivable entry."""
@@ -85,13 +90,15 @@ def create_debt(
         status = "ACTIVE"
 
     due_iso = _to_optional_date(due_date)
+    clean_color = (color or "#0F766E").strip() or "#0F766E"
+    ts_created = (created_at or "").strip() or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with get_connection(resolved) as conn:
         cur = conn.execute(
             """
             INSERT INTO debts (
                 title, counterparty, debt_type, principal_amount,
-                remaining_amount, due_date, status, memo
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                remaining_amount, due_date, status, memo, color, donot_use_wallet, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 title.strip(),
@@ -102,6 +109,9 @@ def create_debt(
                 due_iso,
                 status,
                 (memo or "").strip(),
+                clean_color,
+                int(bool(donot_use_wallet)),
+                ts_created,
             ),
         )
         row = conn.execute("SELECT * FROM debts WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -124,7 +134,7 @@ def update_debt(
         conn.execute(
             """
             UPDATE debts
-            SET title = ?, counterparty = ?, due_date = ?, memo = ?
+            SET title = ?, counterparty = ?, due_date = ?, memo = ?, color = ?, donot_use_wallet = ?
             WHERE id = ?
             """,
             (
@@ -132,6 +142,8 @@ def update_debt(
                 str(merged.get("counterparty") or "").strip(),
                 due_iso,
                 str(merged.get("memo") or "").strip(),
+                str(merged.get("color") or "#0F766E").strip() or "#0F766E",
+                int(bool(merged.get("donot_use_wallet", False))),
                 debt_id,
             ),
         )
@@ -187,14 +199,25 @@ def list_debts(
 
 
 def get_debts_summary(db_path: Path | str | None = None) -> dict[str, Any]:
-    """Return aggregate remaining debt owed and receivable balances."""
+    """Return aggregate remaining debt owed, receivable balances, paid totals, and contacts."""
     debts = list_debts(db_path=db_path)
     owed_rem = sum(d["remaining_amount"] for d in debts if d["debt_type"] == "DEBT_OWED")
+    owed_paid = sum(d["paid_amount"] for d in debts if d["debt_type"] == "DEBT_OWED")
     recv_rem = sum(d["remaining_amount"] for d in debts if d["debt_type"] == "RECEIVABLE")
+    recv_paid = sum(d["paid_amount"] for d in debts if d["debt_type"] == "RECEIVABLE")
+    contacts = sorted(
+        {str(d["counterparty"]).strip() for d in debts if str(d.get("counterparty") or "").strip()},
+        key=str.casefold,
+    )
     return {
         "total_debt_owed_remaining": round(owed_rem, 2),
         "total_receivable_remaining": round(recv_rem, 2),
+        "not_yet_paid_owed": round(owed_rem, 2),
+        "paid_owed": round(owed_paid, 2),
+        "not_yet_paid_lent": round(recv_rem, 2),
+        "paid_lent": round(recv_paid, 2),
         "net_debt_position": round(recv_rem - owed_rem, 2),
+        "contacts": contacts,
         "active_count": sum(1 for d in debts if d["status"] in ("ACTIVE", "PARTIAL")),
         "paid_count": sum(1 for d in debts if d["status"] == "PAID"),
         "total_count": len(debts),
@@ -249,7 +272,11 @@ def apply_debt_payment_in_tx(
             f"Payment ({pay_amt:.2f}) exceeds remaining amount ({current_rem:.2f})."
         )
 
+    dont_use_wallet = bool(debt["donot_use_wallet"]) if "donot_use_wallet" in debt.keys() else False
     pay_wallet = (wallet or "").strip()
+    if dont_use_wallet:
+        pay_wallet = pay_wallet or "Tanpa Dompet"
+        link_to_transactions = False
     if not pay_wallet:
         raise ValueError("Wallet cannot be empty.")
     ts_iso = (paid_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")).strip()

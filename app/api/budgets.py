@@ -28,6 +28,11 @@ class BudgetUpsertRequest(BaseModel):
     month_key: str
     limit_amount: float
     rollover_enabled: bool = False
+    name: str = ""
+    color: str = "#0F766E"
+    period: str = "MONTHLY"
+    day_of_month: int = 1
+    is_fix_spending: bool = False
 
 
 class BudgetCopyPreviousRequest(BaseModel):
@@ -57,6 +62,11 @@ def upsert_budget(payload: BudgetUpsertRequest) -> dict[str, Any]:
             month_key=payload.month_key,
             limit_amount=payload.limit_amount,
             rollover_enabled=payload.rollover_enabled,
+            name=payload.name,
+            color=payload.color,
+            period=payload.period,
+            day_of_month=payload.day_of_month,
+            is_fix_spending=payload.is_fix_spending,
         )
         status = get_monthly_budget_status(payload.month_key)
         status["categories"] = fetch_known_categories(include_transfer=False)

@@ -13,7 +13,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import auth, bills, budgets, debts, exports, ingest, quarantine, transactions
+from app.api import (
+    auth,
+    bills,
+    budgets,
+    debts,
+    exports,
+    goals,
+    ingest,
+    quarantine,
+    settings,
+    transactions,
+)
 from app.cloud_sync import get_cloud_sync_status, is_turso_configured, pull_from_turso, push_to_turso
 from app.database import get_sqlite_pragmas, init_db
 
@@ -79,6 +90,8 @@ app.include_router(debts.router)
 app.include_router(ingest.router)
 app.include_router(exports.router)
 app.include_router(quarantine.router)
+app.include_router(goals.router)
+app.include_router(settings.router)
 
 
 @app.get("/api/health", tags=["system"])

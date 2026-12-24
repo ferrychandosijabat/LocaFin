@@ -1,4 +1,4 @@
-const CACHE_NAME = "locafin-v2-2-shell";
+const CACHE_NAME = "locafin-v2-3-shell";
 const SHELL_URLS = [
   "/",
   "/index.html",

@@ -23,16 +23,21 @@ from app.core.analytics import (
 )
 from app.core.budgets_service import get_monthly_budget_status
 from app.core.debts_service import list_debts
+from app.core.goals_service import list_goals
 from app.database import (
     DEFAULT_DB_PATH,
     DEFAULT_EXPORTS_DIR,
     DEFAULT_UPLOADS_DIR,
+    fetch_accounts,
     fetch_category_rules,
     fetch_custom_categories,
+    fetch_subcategories,
     fetch_transactions,
     fetch_wallets,
     get_connection,
+    get_preferences,
     init_db,
+    update_preferences,
 )
 from app.parsers.csv_handler import export_transactions_to_csv, generate_export_filename
 
@@ -64,15 +69,19 @@ def export_json_snapshot(db_path: Path | str | None = None) -> dict[str, Any]:
 
     return {
         "exported_at": datetime.now().isoformat(timespec="seconds"),
-        "version": "2.0.0",
+        "version": "2.2.0",
+        "accounts": fetch_accounts(db_path=resolved),
         "wallets": fetch_wallets(active_only=False, db_path=resolved),
         "categories": fetch_custom_categories(db_path=resolved),
+        "subcategories": fetch_subcategories(db_path=resolved),
         "transactions": fetch_transactions(db_path=resolved),
         "category_rules": fetch_category_rules(db_path=resolved),
         "category_budgets": budgets,
         "recurring_bills": bills,
         "debts": debts,
         "debt_payments": debt_payments,
+        "goals": list_goals(db_path=resolved),
+        "preferences": get_preferences(db_path=resolved),
     }
 
 
@@ -371,6 +380,76 @@ def restore_json_snapshot(
             counts["debt_payments"] += 1
 
         conn.execute("PRAGMA foreign_keys = ON;")
+
+    if isinstance(snapshot.get("preferences"), dict):
+        update_preferences(snapshot["preferences"], db_path=resolved)
+
+    if isinstance(snapshot.get("accounts"), list):
+        with get_connection(resolved) as conn:
+            for acc in snapshot["accounts"]:
+                if not isinstance(acc, dict) or not acc.get("name"):
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO accounts (name, sort_order, is_default)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(name) DO UPDATE SET
+                        sort_order = excluded.sort_order,
+                        is_default = excluded.is_default
+                    """,
+                    (
+                        str(acc["name"]).strip(),
+                        int(acc.get("sort_order", 0)),
+                        int(bool(acc.get("is_default", False))),
+                    ),
+                )
+
+    if isinstance(snapshot.get("subcategories"), list):
+        with get_connection(resolved) as conn:
+            for sub in snapshot["subcategories"]:
+                if not isinstance(sub, dict) or not sub.get("category_name") or not sub.get("name"):
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO subcategories (category_id, category_name, name, sort_order)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(category_name, name) DO UPDATE SET
+                        sort_order = excluded.sort_order
+                    """,
+                    (
+                        sub.get("category_id"),
+                        str(sub["category_name"]).strip(),
+                        str(sub["name"]).strip(),
+                        int(sub.get("sort_order", 0)),
+                    ),
+                )
+
+    if isinstance(snapshot.get("goals"), list):
+        with get_connection(resolved) as conn:
+            if replace_all:
+                conn.execute("DELETE FROM goals")
+            for g in snapshot["goals"]:
+                if not isinstance(g, dict) or not g.get("name"):
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO goals (
+                        account_id, name, target_amount, current_amount,
+                        target_date, color, currency, status, memo
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        int(g.get("account_id") or 1),
+                        str(g["name"]).strip(),
+                        float(g["target_amount"]),
+                        float(g.get("current_amount", 0.0)),
+                        g.get("target_date"),
+                        str(g.get("color") or "#0F766E"),
+                        str(g.get("currency") or "IDR"),
+                        str(g.get("status") or "ONGOING"),
+                        str(g.get("memo") or ""),
+                    ),
+                )
 
     return counts
 

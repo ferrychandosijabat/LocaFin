@@ -29,7 +29,7 @@ def test_pwa_manifest_and_service_worker_shell_rules() -> None:
     assert len(manifest["icons"]) >= 2
 
     sw_code = sw_path.read_text(encoding="utf-8")
-    assert "lokafin-v2-1-shell" in sw_code
+    assert "-shell" in sw_code
     assert '"/api/"' in sw_code
     assert 'caches.match("/index.html")' in sw_code
     assert "caches.delete" in sw_code

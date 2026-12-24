@@ -61,16 +61,16 @@ def test_schema_migrations_user_version_and_pre_migration_backup(tmp_path: Path)
 
     # Pre-migration backup created automatically
     backup_dir = tmp_path / "backups"
-    backups = list(backup_dir.glob("legacy_v2_pre_v3_*.db"))
+    backups = list(backup_dir.glob("legacy_v2_pre_v4_*.db"))
     assert len(backups) == 1
 
     with get_connection(db_path) as c:
         uv = int(c.execute("PRAGMA user_version;").fetchone()[0])
-        assert uv == SCHEMA_VERSION == 3
+        assert uv == SCHEMA_VERSION == 4
         versions = {
             int(r[0]) for r in c.execute("SELECT version FROM schema_migrations").fetchall()
         }
-        assert {1, 2, 3} <= versions
+        assert {1, 2, 3, 4} <= versions
         tx_cols = {r[1] for r in c.execute("PRAGMA table_info(transactions)").fetchall()}
         assert "idempotency_key" in tx_cols
         dp_cols = {r[1] for r in c.execute("PRAGMA table_info(debt_payments)").fetchall()}

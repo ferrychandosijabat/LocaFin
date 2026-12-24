@@ -11,12 +11,14 @@ from pydantic import BaseModel
 from app.core.bills_service import (
     create_recurring_bill,
     delete_recurring_bill,
+    generate_future_bill_occurrences,
     get_upcoming_bills,
     list_recurring_bills,
     pay_recurring_bill,
     update_recurring_bill,
 )
-from app.database import fetch_known_categories, resolve_known_category
+from app.core.analytics import _compute_period_bounds
+from app.database import fetch_known_categories, get_preferences, resolve_known_category
 
 router = APIRouter(prefix="/api/bills", tags=["bills"])
 
@@ -31,6 +33,7 @@ class BillCreateRequest(BaseModel):
     next_due_date: str
     auto_remind_days: int = 3
     is_active: bool = True
+    future_preview_enabled: bool = True
 
 
 class BillUpdateRequest(BaseModel):
@@ -43,6 +46,7 @@ class BillUpdateRequest(BaseModel):
     next_due_date: str | None = None
     auto_remind_days: int | None = None
     is_active: bool | None = None
+    future_preview_enabled: bool | None = None
 
 
 class BillPayRequest(BaseModel):
@@ -69,6 +73,19 @@ def get_bills(
         "count": len(items),
         "categories": fetch_known_categories(include_transfer=False),
     }
+
+
+@router.get("/future-preview")
+def get_future_bills_preview(
+    month: str | None = Query(default=None),
+    ref_date: str | None = Query(default=None),
+) -> dict[str, Any]:
+    mk = month or date.today().strftime("%Y-%m")
+    prefs = get_preferences()
+    start_d, end_d = _compute_period_bounds(mk, int(prefs.get("first_day_of_month", 1)))
+    ref_dt = date.fromisoformat(ref_date) if ref_date else date.today()
+    items = generate_future_bill_occurrences(start_d, end_d, reference_date=ref_dt)
+    return {"month_key": mk, "items": items, "count": len(items)}
 
 
 @router.post("")

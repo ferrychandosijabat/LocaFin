@@ -1,6 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { ArrowLeftRight, Camera, Sparkles, X, Zap } from "lucide-react";
-import { fetchCategories, fetchWallets, formatIDR, postTransactionIdempotent } from "../lib/api";
+import {
+  fetchCategories,
+  fetchPreferences,
+  fetchSubcategories,
+  fetchWallets,
+  formatIDR,
+  postTransactionIdempotent,
+  SubcategoryItem,
+  WalletBalance,
+} from "../lib/api";
 import {
   getLastTransferTarget,
   getLastWallet,
@@ -74,6 +83,8 @@ interface QuickEntrySheetProps {
   onClose: () => void;
   onSuccess: (msg: string) => void;
   onOpenCamera: () => void;
+  defaultDate?: string;
+  accountId?: number | null;
 }
 
 export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
@@ -81,25 +92,34 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
   onClose,
   onSuccess,
   onOpenCamera,
+  defaultDate,
+  accountId,
 }) => {
-  const [wallets, setWallets] = useState<string[]>(["BCA", "SeaBank", "GoPay", "Cash"]);
+  const [walletItems, setWalletItems] = useState<WalletBalance[]>([]);
   const [categories, setCategories] = useState<string[]>(["Makan", "Transportasi", "Belanja", "Others"]);
+  const [subcategories, setSubcategories] = useState<SubcategoryItem[]>([]);
   const [txType, setTxType] = useState<"Expense" | "Income" | "Transfer">("Expense");
   const [naturalText, setNaturalText] = useState("");
   const [amount, setAmount] = useState("25000");
   const [memo, setMemo] = useState("");
   const [category, setCategory] = useState("");
+  const [subcategory, setSubcategory] = useState("");
   const [srcWallet, setSrcWallet] = useState(() => getLastWallet("BCA"));
   const [dstWallet, setDstWallet] = useState(() => getLastTransferTarget("SeaBank"));
+  const [feeEnabled, setFeeEnabled] = useState(false);
+  const [feeAmount, setFeeAmount] = useState("2500");
+  const [zeroMode, setZeroMode] = useState<"none" | "000">("none");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  const wallets = walletItems.length > 0 ? walletItems.map((w) => w.name) : ["BCA", "SeaBank", "GoPay", "Cash"];
 
   useEffect(() => {
     if (!open) return;
     setErr(null);
-    fetchWallets(true)
+    fetchWallets(true, false, accountId)
       .then((ws) => {
-        if (ws.length > 0) setWallets(ws.map((w) => w.name));
+        if (ws.length > 0) setWalletItems(ws);
       })
       .catch(() => {});
     fetchCategories(false)
@@ -107,7 +127,21 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
         if (cs.length > 0) setCategories(cs);
       })
       .catch(() => {});
-  }, [open]);
+    fetchPreferences()
+      .then((p) => setZeroMode(p.keyboard_zero_mode || "none"))
+      .catch(() => {});
+  }, [open, accountId]);
+
+  useEffect(() => {
+    if (!open || !category || txType === "Transfer") {
+      setSubcategories([]);
+      setSubcategory("");
+      return;
+    }
+    fetchSubcategories(category)
+      .then((subs) => setSubcategories(subs))
+      .catch(() => setSubcategories([]));
+  }, [open, category, txType]);
 
   if (!open) return null;
 
@@ -137,15 +171,19 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
     setBusy(true);
     try {
       const walletRaw = txType === "Transfer" ? `${srcWallet} -> ${dstWallet}` : srcWallet;
+      const feeVal = txType === "Transfer" && feeEnabled ? Math.max(0, parseFloat(feeAmount) || 0) : 0;
       const res = await postTransactionIdempotent(
         {
-          timestamp: formatNowDisplay(),
+          timestamp: defaultDate || formatNowDisplay(),
           type: txType,
           category: txType === "Transfer" ? "Transfer" : category,
+          subcategory: txType === "Transfer" ? "" : subcategory,
           amount: amt,
           currency: "IDR",
           memo: memo.trim(),
           wallet_raw: walletRaw,
+          fee_amount: feeVal,
+          fee_category: "Admin Bank BCA",
         },
         `${txType}: ${memo.trim() || formatIDR(amt)}`
       );
@@ -154,6 +192,8 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
       setNaturalText("");
       setMemo("");
       setCategory("");
+      setSubcategory("");
+      setFeeEnabled(false);
       onSuccess(
         res.queued
           ? "Offline: transaksi masuk Offline Queue & akan sync otomatis."
@@ -255,16 +295,27 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
               </button>
             ))}
           </div>
-          <input
-            type="number"
-            min="1"
-            step="any"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            placeholder="Nominal (IDR)"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold"
-            required
-          />
+          <div className="flex gap-1.5">
+            <input
+              type="number"
+              min="1"
+              step="any"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="Nominal (IDR)"
+              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold"
+              required
+            />
+            {zeroMode === "000" && (
+              <button
+                type="button"
+                onClick={() => setAmount((prev) => `${prev || "1"}000`)}
+                className="rounded-lg border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-extrabold text-teal-800 hover:bg-teal-100"
+              >
+                +000
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Wallets */}
@@ -281,11 +332,17 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
               }}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
             >
-              {wallets.map((w) => (
-                <option key={w} value={w}>
-                  {w}
-                </option>
-              ))}
+              {walletItems.length > 0
+                ? walletItems.map((w) => (
+                    <option key={w.id} value={w.name}>
+                      {w.name} ({formatIDR(w.balance)})
+                    </option>
+                  ))
+                : wallets.map((w) => (
+                    <option key={w} value={w}>
+                      {w}
+                    </option>
+                  ))}
             </select>
           </div>
           {txType === "Transfer" ? (
@@ -312,11 +369,17 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
                 }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
               >
-                {wallets.map((w) => (
-                  <option key={w} value={w}>
-                    {w}
-                  </option>
-                ))}
+                {walletItems.length > 0
+                  ? walletItems.map((w) => (
+                      <option key={w.id} value={w.name}>
+                        {w.name} ({formatIDR(w.balance)})
+                      </option>
+                    ))
+                  : wallets.map((w) => (
+                      <option key={w} value={w}>
+                        {w}
+                      </option>
+                    ))}
               </select>
             </div>
           ) : (
@@ -340,12 +403,72 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
           )}
         </div>
 
-        <input
-          value={memo}
-          onChange={(e) => setMemo(e.target.value)}
-          placeholder="Memo singkat (opsional)"
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-        />
+        {/* Subcategory picker when category has subcategories */}
+        {txType !== "Transfer" && subcategories.length > 0 && (
+          <div>
+            <label className="mb-0.5 block text-[11px] font-semibold text-slate-600">
+              Subkategori
+            </label>
+            <select
+              value={subcategory}
+              onChange={(e) => setSubcategory(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+            >
+              <option value="">— Tanpa subkategori —</option>
+              {subcategories.map((s) => (
+                <option key={s.id} value={s.name}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Transfer Fee toggle & input */}
+        {txType === "Transfer" && (
+          <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+            <label className="flex items-center justify-between text-xs font-semibold text-slate-700">
+              <span>Biaya Admin / Transfer Fee</span>
+              <input
+                type="checkbox"
+                checked={feeEnabled}
+                onChange={(e) => setFeeEnabled(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-teal-700"
+              />
+            </label>
+            {feeEnabled && (
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={feeAmount}
+                onChange={(e) => setFeeAmount(e.target.value)}
+                placeholder="Nominal fee (misal: 2500)"
+                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold"
+              />
+            )}
+          </div>
+        )}
+
+        <div className="flex gap-1.5">
+          <input
+            value={memo}
+            onChange={(e) => setMemo(e.target.value)}
+            placeholder="Memo singkat (opsional)"
+            className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
+          />
+          <button
+            type="button"
+            title="Foto Struk"
+            onClick={() => {
+              onClose();
+              onOpenCamera();
+            }}
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-slate-700 hover:bg-slate-100"
+          >
+            <Camera className="h-4 w-4" />
+          </button>
+        </div>
 
         {err && (
           <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-800">

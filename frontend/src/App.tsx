@@ -1,64 +1,87 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  BarChart3,
   BellRing,
-  Camera,
+  CalendarDays,
   Download,
   Eye,
   HandCoins,
   LayoutDashboard,
   LogOut,
   Moon,
-  MoreHorizontal,
   PieChart,
+  Plus,
+  Settings,
   Sparkles,
   Sun,
   Tag,
+  Target,
   UploadCloud,
   User,
   Wallet,
   WifiOff,
-  X,
   Zap,
 } from "lucide-react";
 import { QuickEntrySheet } from "./components/QuickEntrySheet";
-import { apiFetch, StagingRow } from "./lib/api";
+import {
+  AccountItem,
+  apiFetch,
+  currentMonthKey,
+  fetchAccounts,
+  fetchPreferences,
+  Preferences,
+  StagingRow,
+} from "./lib/api";
 import { flushOfflineQueue, getOfflineQueue } from "./lib/offlineQueue";
 import { useReviewMode } from "./lib/reviewMode";
 import { ThemeProvider, useTheme } from "./lib/theme";
 import { getLastWallet } from "./lib/useFormDraft";
 import { Account, AuthState } from "./pages/Account";
 import { Budgets } from "./pages/Budgets";
+import { CalendarView } from "./pages/CalendarView";
 import { CategoriesDashboard } from "./pages/CategoriesDashboard";
 import { CategoriesWallets } from "./pages/CategoriesWallets";
 import { Dashboard } from "./pages/Dashboard";
 import { Debts } from "./pages/Debts";
 import { ExportBackup } from "./pages/ExportBackup";
+import { Goals } from "./pages/Goals";
 import { InsightsHub } from "./pages/InsightsHub";
 import { RecurringBills } from "./pages/RecurringBills";
+import { SettingsHub } from "./pages/SettingsHub";
 import { StagingImport } from "./pages/StagingImport";
+import { StatisticView } from "./pages/StatisticView";
 
 const TABS = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "wallets", label: "Dompet", icon: Wallet },
+  { id: "dashboard", label: "Transaction", icon: LayoutDashboard },
+  { id: "calendar", label: "Calendar", icon: CalendarDays },
+  { id: "statistic", label: "Statistic", icon: BarChart3 },
+  { id: "wallets", label: "Wallet", icon: Wallet },
   { id: "categories", label: "Kategori", icon: Tag },
   { id: "budgets", label: "Budgets", icon: PieChart },
+  { id: "goals", label: "Goals", icon: Target },
   { id: "bills", label: "Bills", icon: BellRing },
   { id: "debts", label: "Debts", icon: HandCoins },
   { id: "insights", label: "Insights", icon: Sparkles },
   { id: "import", label: "Impor & OCR", icon: UploadCloud },
   { id: "export", label: "Export & Backup", icon: Download },
+  { id: "settings", label: "Settings", icon: Settings },
   { id: "account", label: "Akun", icon: User },
 ] as const;
 
-const MOBILE_MORE_TABS = [
-  { id: "wallets", label: "Dompet", icon: Wallet },
-  { id: "categories", label: "Kategori", icon: Tag },
-  { id: "bills", label: "Bills", icon: BellRing },
-  { id: "insights", label: "Insights & Quarantine", icon: Sparkles },
-  { id: "import", label: "Impor & OCR", icon: UploadCloud },
-  { id: "export", label: "Export & Backup", icon: Download },
-  { id: "account", label: "Akun & Kunci", icon: User },
-] as const;
+const DEFAULT_PREFS: Preferences = {
+  carry_over: false,
+  ignore_future_balance: false,
+  first_day_of_week: "Monday",
+  first_day_of_month: 1,
+  startup_screen: "transaction",
+  language: "id",
+  smart_reminder: true,
+  income_color: "#059669",
+  expense_color: "#DC2626",
+  keyboard_zero_mode: "none",
+  currency: "IDR",
+  currency_format: "Rp 1.000.000",
+};
 
 const STAGING_SESSION_KEY = "lokafin_draft_staging_session";
 
@@ -67,10 +90,49 @@ function AppShell() {
   const [reviewMode, setReviewMode] = useReviewMode();
   const [quickOpen, setQuickOpen] = useState(false);
   const [tab, setTab] = useState<string>("dashboard");
-  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [monthKey, setMonthKey] = useState<string>(() => currentMonthKey());
+  const [accounts, setAccounts] = useState<AccountItem[]>([]);
+  const [activeAccountId, setActiveAccountId] = useState<number | null>(null);
+  const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFS);
+  const [pendingCount, setPendingCount] = useState<number>(0);
+  const [quickDefaultDate, setQuickDefaultDate] = useState<string | undefined>(undefined);
   const [quickOcrBusy, setQuickOcrBusy] = useState(false);
   const [quickOcrToast, setQuickOcrToast] = useState<string | null>(null);
   const quickCamRef = useRef<HTMLInputElement | null>(null);
+
+  const countPendingItems = () => {
+    try {
+      const raw = localStorage.getItem(STAGING_SESSION_KEY);
+      if (!raw) {
+        setPendingCount(0);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      setPendingCount(Array.isArray(parsed.rows) ? parsed.rows.length : 0);
+    } catch {
+      setPendingCount(0);
+    }
+  };
+
+  const loadWorkspaceMeta = async () => {
+    try {
+      const [accs, prefs] = await Promise.all([fetchAccounts(), fetchPreferences()]);
+      setAccounts(accs);
+      if (accs.length > 0) {
+        const defAcc = accs.find((a) => a.is_default) || accs[0];
+        setActiveAccountId((prev) => (prev !== null && accs.some((a) => a.id === prev) ? prev : defAcc.id));
+      }
+      setPreferences(prefs);
+      if (prefs.startup_screen && prefs.startup_screen !== "transaction") {
+        const mapped = prefs.startup_screen === "dashboard" ? "dashboard" : prefs.startup_screen;
+        if (["calendar", "statistic", "wallets"].includes(mapped)) {
+          setTab((curr) => (curr === "dashboard" ? mapped : curr));
+        }
+      }
+    } catch {
+      // ignore if unauthenticated
+    }
+  };
 
   const [authState, setAuthState] = useState<AuthState>({
     auth_required: false,
@@ -117,7 +179,9 @@ function AppShell() {
 
   useEffect(() => {
     checkAuth();
+    countPendingItems();
     const syncQueueBadge = () => setQueueCount(getOfflineQueue().length);
+    const onStagingUpdated = () => countPendingItems();
     const onOnline = () => {
       setIsOnline(true);
       tryFlushQueue();
@@ -125,6 +189,7 @@ function AppShell() {
     const onOffline = () => setIsOnline(false);
 
     window.addEventListener("lokafin-offline-queue-updated", syncQueueBadge);
+    window.addEventListener("lokafin-staging-updated", onStagingUpdated);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
 
@@ -143,12 +208,20 @@ function AppShell() {
 
     return () => {
       window.removeEventListener("lokafin-offline-queue-updated", syncQueueBadge);
+      window.removeEventListener("lokafin-staging-updated", onStagingUpdated);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (authenticated) {
+      loadWorkspaceMeta();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authenticated]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -212,7 +285,6 @@ function AppShell() {
       );
       window.dispatchEvent(new CustomEvent("lokafin-staging-updated"));
       setTab("import");
-      setMobileMoreOpen(false);
       setQuickOcrToast(`Berhasil! ${res.items.length} baris masuk ke Staging Review.`);
       setTimeout(() => setQuickOcrToast(null), 3500);
     } catch (err) {
@@ -297,14 +369,30 @@ function AppShell() {
 
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-700 text-sm font-extrabold text-white">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-700 text-sm font-extrabold text-white">
               LF
             </div>
             <div>
-              <h1 className="text-base font-bold leading-tight text-slate-900">
-                LocaFin
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-bold leading-tight text-slate-900">
+                  LocaFin
+                </h1>
+                {accounts.length > 0 && (
+                  <select
+                    aria-label="Pilih akun aktif"
+                    value={activeAccountId ?? ""}
+                    onChange={(e) => setActiveAccountId(Number(e.target.value))}
+                    className="rounded-full border border-slate-300 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-800"
+                  >
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
               {(!isOnline || queueCount > 0) && (
                 <button
                   type="button"
@@ -395,8 +483,21 @@ function AppShell() {
             )}
           </div>
 
-          {/* Mobile Header Controls (Theme + Lock) */}
+          {/* Mobile Header Controls (Settings + Theme + Lock) */}
           <div className="flex items-center gap-1.5 md:hidden">
+            <button
+              type="button"
+              onClick={() => setTab("settings")}
+              title="Settings"
+              aria-label="Settings"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
+                tab === "settings"
+                  ? "border-teal-700 bg-teal-700 text-white"
+                  : "border-slate-300 bg-slate-50 text-slate-700"
+              }`}
+            >
+              <Settings className="h-4 w-4" />
+            </button>
             <button
               type="button"
               onClick={toggleTheme}
@@ -434,7 +535,33 @@ function AppShell() {
 
       <main className="mx-auto max-w-7xl px-4 pb-24 pt-5 md:py-6">
         {tab === "dashboard" && <Dashboard onNavigate={setTab} />}
+        {tab === "calendar" && (
+          <CalendarView
+            monthKey={monthKey}
+            onChangeMonth={setMonthKey}
+            accountId={activeAccountId}
+            preferences={preferences}
+            pendingCount={pendingCount}
+            onOpenPending={() => setTab("import")}
+            onQuickAddAtDate={(dateDisplay) => {
+              setQuickDefaultDate(dateDisplay);
+              setQuickOpen(true);
+            }}
+          />
+        )}
+        {tab === "statistic" && (
+          <StatisticView
+            monthKey={monthKey}
+            onChangeMonth={setMonthKey}
+            accountId={activeAccountId}
+            preferences={preferences}
+            pendingCount={pendingCount}
+            onOpenPending={() => setTab("import")}
+            onNavigate={setTab}
+          />
+        )}
         {tab === "budgets" && <Budgets />}
+        {tab === "goals" && <Goals accountId={activeAccountId} />}
         {tab === "bills" && <RecurringBills />}
         {tab === "debts" && <Debts />}
         {(tab === "wallets" || tab === "manage") && <CategoriesWallets />}
@@ -442,6 +569,15 @@ function AppShell() {
         {tab === "insights" && <InsightsHub />}
         {tab === "import" && <StagingImport />}
         {tab === "export" && <ExportBackup />}
+        {tab === "settings" && (
+          <SettingsHub
+            accounts={accounts}
+            onAccountsChange={setAccounts}
+            preferences={preferences}
+            onPreferencesChange={setPreferences}
+            onNavigate={setTab}
+          />
+        )}
         {tab === "account" && (
           <Account
             authState={authState}
@@ -451,19 +587,14 @@ function AppShell() {
         )}
       </main>
 
-      {/* Mobile Floating Quick-Entry Button */}
-      <button
-        type="button"
-        onClick={() => setQuickOpen(true)}
-        title="Input Kilat 1 Tangan"
-        className="fixed bottom-20 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-slate-900 text-white shadow-xl md:hidden"
-      >
-        <Zap className="h-5 w-5" />
-      </button>
-
       <QuickEntrySheet
         open={quickOpen}
-        onClose={() => setQuickOpen(false)}
+        defaultDate={quickDefaultDate}
+        accountId={activeAccountId}
+        onClose={() => {
+          setQuickOpen(false);
+          setQuickDefaultDate(undefined);
+        }}
         onOpenCamera={() => quickCamRef.current?.click()}
         onSuccess={(notice) => {
           setSyncNotice(notice);
@@ -471,63 +602,7 @@ function AppShell() {
         }}
       />
 
-      {/* Mobile "Lainnya" Bottom Sheet */}
-      {mobileMoreOpen && (
-        <div
-          className="fixed inset-0 z-40 flex items-end bg-black/40 md:hidden"
-          onClick={() => setMobileMoreOpen(false)}
-        >
-          <div
-            className="w-full space-y-3 rounded-t-2xl border-t border-slate-200 bg-white p-4 pb-8 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-slate-900">Menu Lainnya</span>
-              <button
-                type="button"
-                onClick={() => setMobileMoreOpen(false)}
-                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                <Eye className="h-4 w-4 text-teal-700" />
-                <span>Mode Review (Tampilkan Semua Form)</span>
-              </div>
-              <input
-                type="checkbox"
-                checked={reviewMode}
-                onChange={(e) => setReviewMode(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-teal-700"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {MOBILE_MORE_TABS.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setTab(id);
-                    setMobileMoreOpen(false);
-                  }}
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-3 text-xs font-semibold ${
-                    tab === id
-                      ? "border-teal-700 bg-teal-700 text-white"
-                      : "border-slate-200 bg-slate-50 text-slate-800"
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Mobile Bottom Navigation Bar (Poco F4 Ergonomic Thumb Reach) */}
+      {/* Mobile Bottom Navigation Bar: Transaction | Calendar | + FAB | Statistic | Wallet */}
       <nav
         aria-label="Navigasi Bawah Mobile"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur md:hidden"
@@ -535,68 +610,60 @@ function AppShell() {
         <div className="grid grid-cols-5 items-center px-1 py-1.5">
           <button
             type="button"
-            onClick={() => {
-              setTab("dashboard");
-              setMobileMoreOpen(false);
-            }}
+            onClick={() => setTab("dashboard")}
             className={`flex flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold ${
               tab === "dashboard" ? "text-teal-700" : "text-slate-600"
             }`}
           >
             <LayoutDashboard className="h-5 w-5" />
-            <span>Beranda</span>
+            <span>Transaction</span>
           </button>
 
           <button
             type="button"
-            onClick={() => {
-              setTab("budgets");
-              setMobileMoreOpen(false);
-            }}
+            onClick={() => setTab("calendar")}
             className={`flex flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold ${
-              tab === "budgets" ? "text-teal-700" : "text-slate-600"
+              tab === "calendar" ? "text-teal-700" : "text-slate-600"
             }`}
           >
-            <PieChart className="h-5 w-5" />
-            <span>Budgets</span>
+            <CalendarDays className="h-5 w-5" />
+            <span>Calendar</span>
           </button>
 
           <button
             type="button"
             disabled={quickOcrBusy}
-            onClick={() => quickCamRef.current?.click()}
-            title="Foto Struk / Upload Cepat"
-            className="mx-auto -mt-5 flex h-12 w-12 flex-col items-center justify-center rounded-full bg-teal-700 text-white shadow-lg ring-4 ring-white active:scale-95"
-          >
-            <Camera className="h-5 w-5" />
-          </button>
-
-          <button
-            type="button"
             onClick={() => {
-              setTab("debts");
-              setMobileMoreOpen(false);
+              setQuickDefaultDate(undefined);
+              setQuickOpen(true);
             }}
-            className={`flex flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold ${
-              tab === "debts" ? "text-teal-700" : "text-slate-600"
-            }`}
+            title="Tambah Transaksi Cepat"
+            aria-label="Tambah Transaksi Cepat"
+            className="mx-auto -mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-teal-700 text-white shadow-lg ring-4 ring-white active:scale-95"
           >
-            <HandCoins className="h-5 w-5" />
-            <span>Debts</span>
+            <Plus className="h-6 w-6" />
           </button>
 
           <button
             type="button"
-            onClick={() => setMobileMoreOpen((v) => !v)}
+            onClick={() => setTab("statistic")}
             className={`flex flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold ${
-              mobileMoreOpen ||
-              ["wallets", "categories", "bills", "insights", "import", "export", "account"].includes(tab)
-                ? "text-teal-700"
-                : "text-slate-600"
+              tab === "statistic" ? "text-teal-700" : "text-slate-600"
             }`}
           >
-            <MoreHorizontal className="h-5 w-5" />
-            <span>Lainnya</span>
+            <BarChart3 className="h-5 w-5" />
+            <span>Statistic</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab("wallets")}
+            className={`flex flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold ${
+              tab === "wallets" ? "text-teal-700" : "text-slate-600"
+            }`}
+          >
+            <Wallet className="h-5 w-5" />
+            <span>Wallet</span>
           </button>
         </div>
       </nav>

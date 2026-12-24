@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import calendar
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -11,8 +12,11 @@ import pandas as pd
 
 from app.database import (
     DEFAULT_DB_PATH,
+    fetch_category_styles,
     fetch_wallets,
+    get_app_setting,
     get_connection,
+    get_preferences,
     init_db,
     parse_wallet_field,
     round_money,
@@ -45,19 +49,45 @@ def _resolve_tx_wallets(tx: dict[str, Any]) -> tuple[str, str | None]:
 def get_wallet_balances(
     db_path: Path | str | None = None,
     active_only: bool = True,
+    include_archived: bool = True,
+    account_id: int | None = None,
+    reference_time: str | None = None,
+    ignore_future: bool | None = None,
 ) -> tuple[list[dict[str, Any]], float]:
-    """Compute accurate per-wallet balances accounting for Income, Expense, and Transfer legs."""
+    """Compute accurate per-wallet balances accounting for Income, Expense, Transfer, exclude & future rules."""
     resolved = db_path or DEFAULT_DB_PATH
     init_db(resolved)
-    wallets = fetch_wallets(active_only=active_only, db_path=resolved)
+    wallets = fetch_wallets(
+        active_only=active_only,
+        include_archived=include_archived,
+        account_id=account_id,
+        db_path=resolved,
+    )
+
+    if ignore_future is None:
+        use_ignore_future = get_app_setting("ignore_future_balance", "0", db_path=resolved) == "1"
+    else:
+        use_ignore_future = bool(ignore_future)
+
+    cutoff_ts = reference_time or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     with get_connection(resolved) as conn:
-        rows = conn.execute(
-            """
-            SELECT type, amount, source_wallet, target_wallet
-            FROM transactions
-            """
-        ).fetchall()
+        if use_ignore_future:
+            rows = conn.execute(
+                """
+                SELECT type, amount, source_wallet, target_wallet
+                FROM transactions
+                WHERE timestamp <= ?
+                """,
+                (cutoff_ts,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT type, amount, source_wallet, target_wallet
+                FROM transactions
+                """
+            ).fetchall()
 
     deltas: dict[str, Decimal] = {}
     tx_counts: dict[str, int] = {}
@@ -94,6 +124,8 @@ def get_wallet_balances(
         name = w["name"]
         init_bal = to_decimal(w["initial_balance"])
         bal = init_bal + deltas.get(name, Decimal("0"))
+        is_archived = bool(w.get("is_archived", False))
+        exclude_bal = bool(w.get("exclude_from_balance", False))
         results.append(
             {
                 "id": w["id"],
@@ -103,12 +135,16 @@ def get_wallet_balances(
                 "is_active": bool(w["is_active"]),
                 "color": w.get("color") or "#0F766E",
                 "icon": w.get("icon") or "wallet",
+                "account_id": int(w.get("account_id") or 1),
+                "exclude_from_balance": exclude_bal,
+                "is_archived": is_archived,
+                "sort_order": int(w.get("sort_order") or 0),
                 "tx_count": tx_counts.get(name, 0),
                 "total_in": round_money(total_in.get(name, Decimal("0"))),
                 "total_out": round_money(total_out.get(name, Decimal("0"))),
             }
         )
-        if w["is_active"]:
+        if w["is_active"] and not is_archived and not exclude_bal:
             total_combined += bal
 
     return results, round_money(total_combined)
@@ -265,3 +301,251 @@ def get_monthly_budget_status(*args: Any, **kwargs: Any) -> dict[str, Any]:
     from app.core.budgets_service import get_monthly_budget_status as _impl
 
     return _impl(*args, **kwargs)
+
+
+def _compute_period_bounds(month_key: str, first_day_of_month: int = 1) -> tuple[date, date]:
+    year_s, month_s = month_key.split("-")
+    year, month = int(year_s), int(month_s)
+    fdm = min(28, max(1, int(first_day_of_month)))
+    if fdm == 1:
+        last_day = calendar.monthrange(year, month)[1]
+        return date(year, month, 1), date(year, month, last_day)
+    start_dt = date(year, month, min(fdm, calendar.monthrange(year, month)[1]))
+    next_year = year + (month // 12)
+    next_month = (month % 12) + 1
+    next_start = date(next_year, next_month, min(fdm, calendar.monthrange(next_year, next_month)[1]))
+    return start_dt, next_start - timedelta(days=1)
+
+
+def get_monthly_overview(
+    month_key: str,
+    account_id: int | None = None,
+    wallet_filter: str | None = None,
+    reference_date: date | None = None,
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Compute Opening/Ending balance, Carry over, Expense Structure & Calendar day summaries."""
+    from app.core.bills_service import generate_future_bill_occurrences
+
+    resolved = db_path or DEFAULT_DB_PATH
+    init_db(resolved)
+    prefs = get_preferences(db_path=resolved)
+    fdm = int(prefs.get("first_day_of_month", 1))
+    carry_over_enabled = bool(prefs.get("carry_over", False))
+    ignore_future = bool(prefs.get("ignore_future_balance", False))
+
+    start_d, end_d = _compute_period_bounds(month_key, fdm)
+    period_start_iso = f"{start_d.isoformat()} 00:00:00"
+    period_end_iso = f"{end_d.isoformat()} 23:59:59"
+
+    ref_d = reference_date or date.today()
+    now_iso = f"{ref_d.isoformat()} 23:59:59"
+    effective_end_iso = min(period_end_iso, now_iso) if ignore_future else period_end_iso
+
+    all_wallets = fetch_wallets(
+        active_only=False, include_archived=True, account_id=account_id, db_path=resolved
+    )
+    included_names: set[str] = set()
+    excluded_names: set[str] = set()
+    init_included = Decimal("0")
+    use_wallet_filter = bool(wallet_filter and wallet_filter != "Semua")
+
+    for w in all_wallets:
+        wname = str(w["name"])
+        if use_wallet_filter and wname != wallet_filter:
+            continue
+        is_excluded = (
+            (not w["is_active"])
+            or bool(w.get("is_archived", False))
+            or bool(w.get("exclude_from_balance", False))
+        )
+        if is_excluded:
+            excluded_names.add(wname)
+        else:
+            included_names.add(wname)
+            init_included += to_decimal(w["initial_balance"])
+
+    with get_connection(resolved) as conn:
+        all_tx = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, timestamp, type, category, amount, source_wallet, target_wallet
+                FROM transactions
+                ORDER BY timestamp ASC, id ASC
+                """
+            ).fetchall()
+        ]
+
+    opening_bal = init_included
+    ending_delta = Decimal("0")
+    carry_over_net = Decimal("0")
+    period_income = Decimal("0")
+    period_expense = Decimal("0")
+    cat_totals: dict[str, Decimal] = {}
+    day_map: dict[str, dict[str, Any]] = {}
+
+    cur_d = start_d
+    while cur_d <= end_d:
+        ds = cur_d.isoformat()
+        day_map[ds] = {
+            "date": ds,
+            "day": cur_d.day,
+            "income": Decimal("0"),
+            "expense": Decimal("0"),
+            "tx_count": 0,
+            "future_recurring": [],
+        }
+        cur_d += timedelta(days=1)
+
+    for tx in all_tx:
+        ts = str(tx["timestamp"])
+        tx_type = str(tx["type"]).strip()
+        amt = abs(to_decimal(tx["amount"]))
+        src = str(tx["source_wallet"] or "").strip()
+        dst = str(tx["target_wallet"]).strip() if tx.get("target_wallet") else None
+
+        # Balance delta strictly before period_start_iso
+        if ts < period_start_iso:
+            if tx_type == "Income":
+                if src in included_names:
+                    opening_bal += amt
+                    carry_over_net += amt
+            elif tx_type == "Expense":
+                if src in included_names:
+                    opening_bal -= amt
+                    carry_over_net -= amt
+            elif tx_type == "Transfer":
+                if src in included_names:
+                    opening_bal -= amt
+                if dst and dst in included_names:
+                    opening_bal += amt
+            continue
+
+        # Balance delta inside [period_start_iso, effective_end_iso]
+        if ts <= effective_end_iso:
+            if tx_type == "Income" and src in included_names:
+                ending_delta += amt
+            elif tx_type == "Expense" and src in included_names:
+                ending_delta -= amt
+            elif tx_type == "Transfer":
+                if src in included_names:
+                    ending_delta -= amt
+                if dst and dst in included_names:
+                    ending_delta += amt
+
+        # Period cashflow & calendar entries
+        if period_start_iso <= ts <= period_end_iso:
+            if use_wallet_filter:
+                in_scope = src == wallet_filter or (tx_type == "Transfer" and dst == wallet_filter)
+            elif account_id is not None:
+                in_scope = (
+                    src in included_names
+                    or src in excluded_names
+                    or (tx_type == "Transfer" and dst is not None and (dst in included_names or dst in excluded_names))
+                )
+            else:
+                in_scope = True
+
+            if not in_scope:
+                continue
+
+            ds = ts[:10]
+            if tx_type == "Income":
+                period_income += amt
+                if ds in day_map:
+                    day_map[ds]["income"] += amt
+                    day_map[ds]["tx_count"] += 1
+            elif tx_type == "Expense":
+                period_expense += amt
+                cat = str(tx.get("category") or "Others")
+                cat_totals[cat] = cat_totals.get(cat, Decimal("0")) + amt
+                if ds in day_map:
+                    day_map[ds]["expense"] += amt
+                    day_map[ds]["tx_count"] += 1
+            elif tx_type == "Transfer":
+                if ds in day_map:
+                    day_map[ds]["tx_count"] += 1
+
+    # Virtual future recurring previews
+    future_items = generate_future_bill_occurrences(
+        start_d, end_d, reference_date=ref_d, db_path=resolved
+    )
+    for fi in future_items:
+        fds = str(fi["due_date"])[:10]
+        if fds in day_map:
+            day_map[fds]["future_recurring"].append(fi)
+
+    # Excluded / archived wallet snapshot
+    bal_rows, _ = get_wallet_balances(
+        db_path=resolved,
+        active_only=False,
+        include_archived=True,
+        account_id=account_id,
+        reference_time=now_iso if ignore_future else None,
+        ignore_future=ignore_future,
+    )
+    excluded_wallets = [
+        {
+            "id": w["id"],
+            "name": w["name"],
+            "balance": w["balance"],
+            "is_archived": w["is_archived"],
+            "exclude_from_balance": w["exclude_from_balance"],
+            "is_active": w["is_active"],
+        }
+        for w in bal_rows
+        if (not use_wallet_filter or w["name"] == wallet_filter)
+        and (not w["is_active"] or w["is_archived"] or w["exclude_from_balance"])
+    ]
+    excluded_total = sum((to_decimal(w["balance"]) for w in excluded_wallets), Decimal("0"))
+
+    cat_styles = fetch_category_styles(db_path=resolved)
+    total_exp_f = float(period_expense) if period_expense > Decimal("0") else 1.0
+    expense_structure = [
+        {
+            "category": cat,
+            "amount": round_money(amt),
+            "pct": round(float(amt) / total_exp_f * 100.0, 1),
+            "color": cat_styles.get(cat, {}).get("color", "#0F766E"),
+            "icon": cat_styles.get(cat, {}).get("icon", "tag"),
+        }
+        for cat, amt in sorted(cat_totals.items(), key=lambda x: x[1], reverse=True)
+    ]
+
+    calendar_days = [
+        {
+            "date": d["date"],
+            "day": d["day"],
+            "income": round_money(d["income"]),
+            "expense": round_money(d["expense"]),
+            "net": round_money(d["income"] - d["expense"]),
+            "tx_count": d["tx_count"],
+            "future_recurring": d["future_recurring"],
+        }
+        for d in day_map.values()
+    ]
+
+    net = period_income - period_expense
+    carry_val = carry_over_net if carry_over_enabled else Decimal("0")
+    ending_bal = opening_bal + ending_delta
+
+    return {
+        "month_key": month_key,
+        "period_start": start_d.isoformat(),
+        "period_end": end_d.isoformat(),
+        "first_day_of_month": fdm,
+        "carry_over_enabled": carry_over_enabled,
+        "ignore_future_balance": ignore_future,
+        "carry_over_amount": round_money(carry_val),
+        "opening_balance": round_money(opening_bal),
+        "ending_balance": round_money(ending_bal),
+        "income": round_money(period_income),
+        "expense": round_money(period_expense),
+        "net": round_money(net),
+        "total_with_carry_over": round_money(net + carry_val),
+        "excluded_wallets": excluded_wallets,
+        "excluded_balance_total": round_money(excluded_total),
+        "expense_structure": expense_structure,
+        "calendar_days": calendar_days,
+    }

@@ -179,7 +179,16 @@ Semua endpoint di bawah `/api/*` dilindungi autentikasi bila `LOKAFIN_AUTH_TOKEN
 
 ---
 
-## Skema Database SQLite (`user_version = 3`)
+## Pembaruan LocaFin v2.2 (Multi-Account, Goals, Calendar & Statistic)
+- **Skema SQLite `user_version = 4`** (migrasi inkremental + auto backup `.db` + auto `ALTER TABLE` pada Turso Cloud):
+  - `accounts` (default `Ferry`, dukungan CRUD & reorder multi-akun).
+  - `goals` (`ONGOING` / `ACHIEVED`, target nominal, tanggal, warna, progress lingkaran & auto-achieved).
+  - `subcategories` (subkategori per kategori induk).
+  - `app_settings` (PIN/password opsional + preferensi: `carry_over`, `ignore_future_balance`, `first_day_of_week`, `first_day_of_month`, `keyboard_zero_mode`, `startup_screen`, warna Income/Expense).
+- **Transfer Fee terpisah:** Biaya admin pada `Transfer` dicatat sebagai `Expense` terpisah (idempotent) sehingga saldo sumber/tujuan akurat tanpa menggandakan volume transfer.
+- **Navigasi Mobile-First:** Header dengan *Account Switcher* & *Settings*, serta bottom navigation `Transaction | Calendar | + (FAB) | Statistic | Wallet`.
+
+## Skema Database SQLite (`user_version = 4`)
 
 Migrasi dijalankan otomatis dan selalu membuat backup file `.db` sebelum migrasi:
 - `wallets` — dompet, `initial_balance`, `is_active`, `color`, `icon`

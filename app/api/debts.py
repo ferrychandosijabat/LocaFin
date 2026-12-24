@@ -27,6 +27,9 @@ class DebtCreateRequest(BaseModel):
     remaining_amount: float | None = None
     due_date: str | None = None
     memo: str = ""
+    color: str = "#0F766E"
+    donot_use_wallet: bool = False
+    created_at: str | None = None
 
 
 class DebtUpdateRequest(BaseModel):
@@ -34,6 +37,8 @@ class DebtUpdateRequest(BaseModel):
     counterparty: str | None = None
     due_date: str | None = None
     memo: str | None = None
+    color: str | None = None
+    donot_use_wallet: bool | None = None
 
 
 class DebtPaymentRequest(BaseModel):

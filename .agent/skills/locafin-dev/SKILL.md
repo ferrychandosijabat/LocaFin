@@ -28,7 +28,7 @@ Panduan teknis untuk AI coding agent yang memelihara atau mengembangkan reposito
 - **FastAPI Routers:** `app/api/{auth,transactions,budgets,bills,debts,quarantine,ingest,exports}.py`
 - **Core Services:** `app/core/{analytics,budgets_service,bills_service,debts_service,quarantine_service,categorizer,deduplicator,export_service}.py`
 - **Parsers:** `app/parsers/{csv_handler,ocr_engine,pdf_parser,bca_statement_parser,seabank_statement_parser,bni_statement_parser,receipt_regex}.py`
-- **Database & Sync:** `app/database.py` (WAL, `busy_timeout=5000`, `user_version=3`, pre-migration `.db` backup) & `app/cloud_sync.py` (Turso HRANA v2 `/v2/pipeline` dengan `_HYDRATING` guard)
+- **Database & Sync:** `app/database.py` (WAL, `busy_timeout=5000`, `user_version=4`, pre-migration `.db` backup, `accounts`, `goals`, `subcategories`, `app_settings`) & `app/cloud_sync.py` (Turso HRANA v2 `/v2/pipeline` dengan `_HYDRATING` guard + `_ensure_remote_turso_schema()` auto `ALTER TABLE`)
 - **Frontend PWA:** `frontend/src/` (React 18 + Vite 6 + Tailwind + Recharts + `lucide-react`)
   - Branding: **`LocaFin`** (tanpa suffix versi, tanpa badge `LAN/Tailscale` atau `SQLite WAL · Zero Cloud Fee` saat online).
   - Lock screen: hanya brand `LocaFin`, theme toggle, pesan singkat, input password, dan tombol `Masuk`.

@@ -66,6 +66,7 @@ def _annotate_bill(row: Any, ref_date: date) -> dict[str, Any]:
         "next_due_date": due_str,
         "auto_remind_days": remind_days,
         "is_active": bool(row["is_active"]),
+        "future_preview_enabled": bool(row["future_preview_enabled"]) if "future_preview_enabled" in row.keys() else True,
         "days_until_due": days_until,
         "due_status": due_status,
     }
@@ -81,6 +82,7 @@ def create_recurring_bill(
     next_due_date: str | date,
     auto_remind_days: int = 3,
     is_active: bool = True,
+    future_preview_enabled: bool = True,
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Create a recurring bill schedule."""
@@ -100,8 +102,8 @@ def create_recurring_bill(
             """
             INSERT INTO recurring_bills (
                 title, category, wallet, amount, frequency, due_day,
-                next_due_date, auto_remind_days, is_active
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                next_due_date, auto_remind_days, is_active, future_preview_enabled
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 title.strip(),
@@ -113,6 +115,7 @@ def create_recurring_bill(
                 due_iso,
                 int(auto_remind_days),
                 int(bool(is_active)),
+                int(bool(future_preview_enabled)),
             ),
         )
         row = conn.execute(
@@ -143,7 +146,8 @@ def update_recurring_bill(
             """
             UPDATE recurring_bills
             SET title = ?, category = ?, wallet = ?, amount = ?, frequency = ?,
-                due_day = ?, next_due_date = ?, auto_remind_days = ?, is_active = ?
+                due_day = ?, next_due_date = ?, auto_remind_days = ?, is_active = ?,
+                future_preview_enabled = ?
             WHERE id = ?
             """,
             (
@@ -156,6 +160,7 @@ def update_recurring_bill(
                 due_iso,
                 int(merged["auto_remind_days"]),
                 int(bool(merged["is_active"])),
+                int(bool(merged.get("future_preview_enabled", True))),
                 bill_id,
             ),
         )
@@ -199,6 +204,48 @@ def get_upcoming_bills(
     """Return active bills that are OVERDUE, DUE TODAY, or within auto_remind_days."""
     bills = list_recurring_bills(active_only=True, reference_date=reference_date, db_path=db_path)
     return [b for b in bills if b["days_until_due"] <= b["auto_remind_days"]]
+
+
+def generate_future_bill_occurrences(
+    start_date: date,
+    end_date: date,
+    reference_date: date | None = None,
+    db_path: Path | str | None = None,
+) -> list[dict[str, Any]]:
+    """Generate virtual future recurring occurrences without creating real transactions."""
+    resolved = db_path or DEFAULT_DB_PATH
+    init_db(resolved)
+    ref_d = reference_date or date.today()
+    bills = list_recurring_bills(active_only=True, reference_date=ref_d, db_path=resolved)
+    occurrences: list[dict[str, Any]] = []
+
+    for b in bills:
+        if not b.get("future_preview_enabled", True):
+            continue
+        due_d = date.fromisoformat(str(b["next_due_date"])[:10])
+        guard = 0
+        while due_d <= end_date and guard < 60:
+            guard += 1
+            if due_d >= start_date and due_d >= ref_d:
+                occurrences.append(
+                    {
+                        "bill_id": b["id"],
+                        "title": b["title"],
+                        "category": b["category"],
+                        "wallet": b["wallet"],
+                        "amount": float(b["amount"]),
+                        "frequency": b["frequency"],
+                        "due_date": due_d.isoformat(),
+                        "is_virtual_preview": True,
+                    }
+                )
+            next_d = advance_due_date(due_d, str(b["frequency"]), int(b["due_day"]))
+            if next_d <= due_d:
+                break
+            due_d = next_d
+
+    occurrences.sort(key=lambda x: (x["due_date"], x["bill_id"]))
+    return occurrences
 
 
 def pay_recurring_bill(

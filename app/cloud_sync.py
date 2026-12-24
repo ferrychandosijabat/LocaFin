@@ -18,8 +18,10 @@ from urllib.parse import urlparse
 import httpx
 
 SYNC_TABLES: tuple[str, ...] = (
+    "accounts",
     "wallets",
     "categories",
+    "subcategories",
     "category_rules",
     "transactions",
     "import_logs",
@@ -28,20 +30,32 @@ SYNC_TABLES: tuple[str, ...] = (
     "debts",
     "debt_payments",
     "quarantined_items",
+    "goals",
     "app_settings",
 )
 
 USER_DATA_CHECK_TABLES: tuple[str, ...] = (
+    "accounts",
     "transactions",
     "wallets",
     "categories",
     "category_budgets",
     "recurring_bills",
     "debts",
+    "goals",
     "category_rules",
 )
 
 CLOUD_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE NOT NULL,
+        sort_order INTEGER DEFAULT 0,
+        is_default BOOLEAN DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
     """
     CREATE TABLE IF NOT EXISTS wallets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,7 +63,11 @@ CLOUD_SCHEMA_STATEMENTS: tuple[str, ...] = (
         initial_balance REAL DEFAULT 0.0,
         is_active BOOLEAN DEFAULT 1,
         color TEXT DEFAULT '#0F766E',
-        icon TEXT DEFAULT 'wallet'
+        icon TEXT DEFAULT 'wallet',
+        account_id INTEGER DEFAULT 1,
+        exclude_from_balance BOOLEAN DEFAULT 0,
+        is_archived BOOLEAN DEFAULT 0,
+        sort_order INTEGER DEFAULT 0
     )
     """,
     """
@@ -58,7 +76,19 @@ CLOUD_SCHEMA_STATEMENTS: tuple[str, ...] = (
         name TEXT UNIQUE NOT NULL,
         color TEXT DEFAULT '#0F766E',
         icon TEXT DEFAULT 'tag',
+        type TEXT DEFAULT 'EXPENSE',
+        sort_order INTEGER DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS subcategories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category_id INTEGER,
+        category_name TEXT NOT NULL,
+        name TEXT NOT NULL,
+        sort_order INTEGER DEFAULT 0,
+        UNIQUE(category_name, name)
     )
     """,
     """
@@ -77,6 +107,7 @@ CLOUD_SCHEMA_STATEMENTS: tuple[str, ...] = (
         timestamp DATETIME NOT NULL,
         type TEXT NOT NULL,
         category TEXT NOT NULL,
+        subcategory TEXT DEFAULT '',
         amount REAL NOT NULL,
         currency TEXT DEFAULT 'IDR',
         memo TEXT DEFAULT '',
@@ -162,6 +193,21 @@ CLOUD_SCHEMA_STATEMENTS: tuple[str, ...] = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS goals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER DEFAULT 1,
+        name TEXT NOT NULL,
+        target_amount REAL NOT NULL,
+        current_amount REAL NOT NULL DEFAULT 0.0,
+        target_date DATE,
+        color TEXT DEFAULT '#0F766E',
+        currency TEXT DEFAULT 'IDR',
+        status TEXT NOT NULL DEFAULT 'ONGOING',
+        memo TEXT DEFAULT '',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS app_settings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         key TEXT UNIQUE NOT NULL,
@@ -171,9 +217,28 @@ CLOUD_SCHEMA_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+CLOUD_ALTER_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
+    ("wallets", "account_id", "INTEGER DEFAULT 1"),
+    ("wallets", "exclude_from_balance", "BOOLEAN DEFAULT 0"),
+    ("wallets", "is_archived", "BOOLEAN DEFAULT 0"),
+    ("wallets", "sort_order", "INTEGER DEFAULT 0"),
+    ("categories", "type", "TEXT DEFAULT 'EXPENSE'"),
+    ("categories", "sort_order", "INTEGER DEFAULT 0"),
+    ("transactions", "subcategory", "TEXT DEFAULT ''"),
+    ("category_budgets", "name", "TEXT DEFAULT ''"),
+    ("category_budgets", "color", "TEXT DEFAULT '#0F766E'"),
+    ("category_budgets", "period", "TEXT DEFAULT 'MONTHLY'"),
+    ("category_budgets", "day_of_month", "INTEGER DEFAULT 1"),
+    ("category_budgets", "is_fix_spending", "BOOLEAN DEFAULT 0"),
+    ("recurring_bills", "future_preview_enabled", "BOOLEAN DEFAULT 1"),
+    ("debts", "color", "TEXT DEFAULT '#0F766E'"),
+    ("debts", "donot_use_wallet", "BOOLEAN DEFAULT 0"),
+)
+
 _LOCK = threading.RLock()
 _LAST_SYNCED: dict[str, dict[str, dict[int, tuple[Any, ...]]]] = {}
 _HYDRATING: set[str] = set()
+_MIGRATED_TURSO_HOSTS: set[str] = set()
 _CUSTOM_TRANSPORT: httpx.BaseTransport | None = None
 _SYNC_STATUS: dict[str, Any] = {
     "last_pull_at": None,
@@ -222,6 +287,7 @@ def reset_sync_state() -> None:
     with _LOCK:
         _LAST_SYNCED.clear()
         _HYDRATING.clear()
+        _MIGRATED_TURSO_HOSTS.clear()
         _SYNC_STATUS.update(
             {
                 "last_pull_at": None,
@@ -355,6 +421,33 @@ def _read_local_snapshot(db_path: Path) -> tuple[dict[str, list[str]], dict[str,
     return col_map, table_map
 
 
+def _ensure_remote_turso_schema() -> None:
+    """Ensure live Turso DB has all v2.2 tables and incremental columns."""
+    url, _ = _get_turso_credentials()
+    if not url:
+        return
+    with _LOCK:
+        if url in _MIGRATED_TURSO_HOSTS:
+            return
+    alter_tables = sorted({t for t, _, _ in CLOUD_ALTER_MIGRATIONS})
+    probe_stmts: list[tuple[str, Sequence[Any]]] = [(sql, ()) for sql in CLOUD_SCHEMA_STATEMENTS]
+    probe_stmts.extend((f"PRAGMA table_info({t})", ()) for t in alter_tables)
+    results = execute_turso_pipeline(probe_stmts)
+    info_results = results[len(CLOUD_SCHEMA_STATEMENTS) :]
+    existing_cols_by_table: dict[str, set[str]] = {}
+    for tbl, res in zip(alter_tables, info_results):
+        existing_cols_by_table[tbl] = {str(r.get("name", "")) for r in res.get("rows", [])}
+
+    alter_stmts: list[tuple[str, Sequence[Any]]] = []
+    for tbl, col, col_def in CLOUD_ALTER_MIGRATIONS:
+        if col not in existing_cols_by_table.get(tbl, set()):
+            alter_stmts.append((f"ALTER TABLE {tbl} ADD COLUMN {col} {col_def}", ()))
+    if alter_stmts:
+        execute_turso_pipeline(alter_stmts)
+    with _LOCK:
+        _MIGRATED_TURSO_HOSTS.add(url)
+
+
 def pull_from_turso(db_path: Path | str | None = None) -> dict[str, Any]:
     """Hydrate local SQLite from Turso Cloud; if Turso is empty, bootstrap it with local data."""
     if not is_turso_configured():
@@ -376,6 +469,7 @@ def pull_from_turso(db_path: Path | str | None = None) -> dict[str, Any]:
     stmts.extend((f"SELECT * FROM {t} ORDER BY id ASC", ()) for t in SYNC_TABLES)
 
     try:
+        _ensure_remote_turso_schema()
         results = execute_turso_pipeline(stmts)
         select_results = results[len(CLOUD_SCHEMA_STATEMENTS) :]
         cloud_tables: dict[str, dict[str, Any]] = {}
@@ -516,6 +610,7 @@ def push_to_turso(
         stmts.append(("PRAGMA foreign_keys = ON", ()))
 
         try:
+            _ensure_remote_turso_schema()
             execute_turso_pipeline(stmts)
             _LAST_SYNCED[db_key] = current
             _SYNC_STATUS["last_push_at"] = _now_iso()

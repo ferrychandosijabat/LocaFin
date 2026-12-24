@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from app.core.analytics import (
     get_cashflow_summary,
     get_expense_by_category,
+    get_monthly_overview,
     get_time_series_cashflow,
     get_wallet_balances,
 )
@@ -22,8 +23,10 @@ from app.core.debts_service import get_debts_summary
 from app.database import (
     VALID_TYPES,
     add_category_rule,
+    create_subcategory,
     delete_category,
     delete_category_rule,
+    delete_subcategory,
     delete_transaction,
     delete_wallet,
     fetch_categories_with_stats,
@@ -31,11 +34,16 @@ from app.database import (
     fetch_category_styles,
     fetch_custom_categories,
     fetch_known_categories,
+    fetch_subcategories,
     fetch_transactions,
     insert_transactions,
+    parse_wallet_field,
+    reorder_categories,
+    reorder_wallets,
     resolve_known_category,
     update_category_rule,
     update_category_style,
+    update_subcategory,
     update_transaction,
     update_wallet,
     upsert_category,
@@ -50,16 +58,20 @@ class TransactionCreate(BaseModel):
     timestamp: str
     type: str
     category: str = ""
+    subcategory: str = ""
     amount: float
     currency: str = "IDR"
     memo: str = ""
     wallet_raw: str
+    fee_amount: float = 0.0
+    fee_category: str = "Admin Bank BCA"
 
 
 class TransactionUpdate(BaseModel):
     timestamp: str | None = None
     type: str | None = None
     category: str | None = None
+    subcategory: str | None = None
     amount: float | None = None
     currency: str | None = None
     memo: str | None = None
@@ -72,6 +84,10 @@ class WalletCreate(BaseModel):
     is_active: bool = True
     color: str | None = None
     icon: str | None = None
+    account_id: int | None = None
+    exclude_from_balance: bool | None = None
+    is_archived: bool | None = None
+    sort_order: int | None = None
 
 
 class WalletUpdate(BaseModel):
@@ -79,12 +95,21 @@ class WalletUpdate(BaseModel):
     is_active: bool = True
     color: str | None = None
     icon: str | None = None
+    account_id: int | None = None
+    exclude_from_balance: bool | None = None
+    is_archived: bool | None = None
+    sort_order: int | None = None
+
+
+class WalletReorderRequest(BaseModel):
+    ordered_ids: list[int]
 
 
 class CategoryCreate(BaseModel):
     name: str
     keywords: str = ""
     target_type: str | None = None
+    type: str | None = None
     color: str | None = None
     icon: str | None = None
 
@@ -92,6 +117,23 @@ class CategoryCreate(BaseModel):
 class CategoryStyleUpdate(BaseModel):
     color: str | None = None
     icon: str | None = None
+    type: str | None = None
+    sort_order: int | None = None
+
+
+class CategoryReorderRequest(BaseModel):
+    ordered_names: list[str]
+
+
+class SubcategoryPayload(BaseModel):
+    category_name: str
+    name: str
+    sort_order: int = 0
+
+
+class SubcategoryUpdatePayload(BaseModel):
+    name: str | None = None
+    sort_order: int | None = None
 
 
 class RulePayload(BaseModel):
@@ -216,7 +258,12 @@ def list_categories_endpoint(
 @router.post("/categories")
 def create_category_endpoint(payload: CategoryCreate) -> dict[str, Any]:
     try:
-        res = upsert_category(payload.name, color=payload.color, icon=payload.icon)
+        res = upsert_category(
+            payload.name,
+            color=payload.color,
+            icon=payload.icon,
+            cat_type=payload.type or payload.target_type,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -237,8 +284,15 @@ def create_category_endpoint(payload: CategoryCreate) -> dict[str, Any]:
     return {
         "category": cat_name,
         "style": {"color": res["color"], "icon": res["icon"]},
+        "type": res.get("type", "EXPENSE"),
         "items": fetch_known_categories(include_transfer=False),
     }
+
+
+@router.put("/categories/reorder")
+def reorder_categories_endpoint(payload: CategoryReorderRequest) -> dict[str, Any]:
+    reorder_categories(payload.ordered_names)
+    return {"items": fetch_categories_with_stats()}
 
 
 @router.put("/categories/{category_name}")
@@ -247,11 +301,71 @@ def update_category_style_endpoint(
 ) -> dict[str, Any]:
     try:
         res = update_category_style(
-            category_name, color=payload.color, icon=payload.icon
+            category_name,
+            color=payload.color,
+            icon=payload.icon,
+            cat_type=payload.type,
+            sort_order=payload.sort_order,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"updated": True, "category": res}
+    out: dict[str, Any] = {
+        "name": res["name"],
+        "color": res["color"],
+        "icon": res["icon"],
+    }
+    if payload.type is not None:
+        out["type"] = res["type"]
+    if payload.sort_order is not None:
+        out["sort_order"] = res["sort_order"]
+    return {"updated": True, "category": out}
+
+
+@router.get("/subcategories")
+def list_subcategories_endpoint(category_name: str | None = Query(default=None)) -> dict[str, Any]:
+    items = fetch_subcategories(category_name=category_name)
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/subcategories")
+def create_subcategory_endpoint(payload: SubcategoryPayload) -> dict[str, Any]:
+    try:
+        item = create_subcategory(payload.category_name, payload.name, sort_order=payload.sort_order)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"item": item}
+
+
+@router.put("/subcategories/{sub_id}")
+def update_subcategory_endpoint(sub_id: int, payload: SubcategoryUpdatePayload) -> dict[str, Any]:
+    item = update_subcategory(sub_id, name=payload.name, sort_order=payload.sort_order)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Subcategory not found.")
+    return {"item": item}
+
+
+@router.delete("/subcategories/{sub_id}")
+def delete_subcategory_endpoint(sub_id: int) -> dict[str, bool]:
+    if not delete_subcategory(sub_id):
+        raise HTTPException(status_code=404, detail="Subcategory not found.")
+    return {"deleted": True}
+
+
+@router.get("/monthly-overview")
+def monthly_overview_endpoint(
+    month_key: str | None = Query(default=None),
+    account_id: int | None = Query(default=None),
+    wallet: str | None = Query(default=None),
+    ref_date: str | None = Query(default=None),
+) -> dict[str, Any]:
+    mk = month_key or date.today().strftime("%Y-%m")
+    ref_dt = date.fromisoformat(ref_date) if ref_date else date.today()
+    try:
+        return get_monthly_overview(
+            mk, account_id=account_id, wallet_filter=wallet, reference_date=ref_dt
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/categories/{category_name}")
@@ -321,20 +435,48 @@ def create_transaction(
         category = resolve_known_category(raw_cat, tx_type=tx_type)
 
     clean_idem = idempotency_key.strip() if idempotency_key and idempotency_key.strip() else None
+    batch_rows: list[dict[str, Any]] = [
+        {
+            "timestamp": ts_iso,
+            "type": tx_type,
+            "category": category,
+            "subcategory": (payload.subcategory or "").strip(),
+            "amount": payload.amount,
+            "currency": payload.currency,
+            "memo": payload.memo,
+            "wallet_raw": payload.wallet_raw,
+            "idempotency_key": clean_idem,
+        }
+    ]
+    fee_val = abs(float(payload.fee_amount or 0.0))
+    fee_recorded = False
+    if tx_type == "Transfer" and fee_val > 0.0:
+        try:
+            _, src_w, dst_w = parse_wallet_field(tx_type, payload.wallet_raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        fee_cat = resolve_known_category(payload.fee_category or "Admin Bank BCA", tx_type="Expense")
+        fee_memo = f"Transfer Fee ({src_w} -> {dst_w})"
+        if payload.memo.strip():
+            fee_memo = f"{fee_memo}: {payload.memo.strip()}"
+        batch_rows.append(
+            {
+                "timestamp": ts_iso,
+                "type": "Expense",
+                "category": fee_cat,
+                "subcategory": "",
+                "amount": fee_val,
+                "currency": payload.currency,
+                "memo": fee_memo,
+                "wallet_raw": src_w,
+                "idempotency_key": f"{clean_idem}:fee" if clean_idem else None,
+            }
+        )
+        fee_recorded = True
+
     try:
         inserted, skipped = insert_transactions(
-            [
-                {
-                    "timestamp": ts_iso,
-                    "type": tx_type,
-                    "category": category,
-                    "amount": payload.amount,
-                    "currency": payload.currency,
-                    "memo": payload.memo,
-                    "wallet_raw": payload.wallet_raw,
-                    "idempotency_key": clean_idem,
-                }
-            ],
+            batch_rows,
             source_file="api_manual",
             source_type="manual",
         )
@@ -344,7 +486,8 @@ def create_transaction(
     return {
         "inserted": inserted,
         "skipped": skipped,
-        "idempotent_replay": bool(clean_idem and inserted == 0 and skipped == 1),
+        "fee_recorded": fee_recorded and inserted > 0,
+        "idempotent_replay": bool(clean_idem and inserted == 0 and skipped >= 1),
     }
 
 
@@ -379,8 +522,23 @@ def remove_transaction(tx_id: int) -> dict[str, bool]:
 
 
 @router.get("/wallets")
-def list_wallets_endpoint(active_only: bool = False) -> dict[str, Any]:
-    rows, total = get_wallet_balances(active_only=active_only)
+def list_wallets_endpoint(
+    active_only: bool = False,
+    include_archived: bool = True,
+    account_id: int | None = None,
+) -> dict[str, Any]:
+    rows, total = get_wallet_balances(
+        active_only=active_only,
+        include_archived=include_archived,
+        account_id=account_id,
+    )
+    return {"items": rows, "total_combined_balance": total}
+
+
+@router.put("/wallets/reorder")
+def reorder_wallets_endpoint(payload: WalletReorderRequest) -> dict[str, Any]:
+    reorder_wallets(payload.ordered_ids)
+    rows, total = get_wallet_balances(active_only=False, include_archived=True)
     return {"items": rows, "total_combined_balance": total}
 
 
@@ -393,6 +551,10 @@ def create_or_update_wallet_endpoint(payload: WalletCreate) -> dict[str, bool]:
             is_active=payload.is_active,
             color=payload.color,
             icon=payload.icon,
+            account_id=payload.account_id,
+            exclude_from_balance=payload.exclude_from_balance,
+            is_archived=payload.is_archived,
+            sort_order=payload.sort_order,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -408,6 +570,10 @@ def update_wallet_endpoint(wallet_id: int, payload: WalletUpdate) -> dict[str, b
             payload.is_active,
             color=payload.color,
             icon=payload.icon,
+            account_id=payload.account_id,
+            exclude_from_balance=payload.exclude_from_balance,
+            is_archived=payload.is_archived,
+            sort_order=payload.sort_order,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
