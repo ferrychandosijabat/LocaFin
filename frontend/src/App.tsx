@@ -6,7 +6,6 @@ import {
   Eye,
   HandCoins,
   LayoutDashboard,
-  Lock,
   LogOut,
   Moon,
   MoreHorizontal,
@@ -218,35 +217,15 @@ function AppShell() {
       <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
         <form
           onSubmit={handleLogin}
-          className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-md"
+          className="w-full max-w-sm space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-md"
         >
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-teal-800">
-              <Lock className="h-6 w-6" />
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-700 text-sm font-extrabold text-white">
+                LF
+              </div>
               <h1 className="text-xl font-bold text-slate-900">LocaFin</h1>
             </div>
-            <button
-              type="button"
-              onClick={() => setReviewMode(!reviewMode)}
-              title="Mode Review: tampilkan semua form secara terbuka"
-              className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-semibold leading-none transition-colors ${
-                reviewMode
-                  ? "border-amber-400 bg-amber-100 text-amber-900"
-                  : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <Eye className="h-3.5 w-3.5 shrink-0" />
-              <span>Mode Review</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setQuickOpen(true)}
-              title="Quick-Entry 1 Tangan"
-              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-transparent bg-slate-900 px-2.5 text-xs font-semibold leading-none text-white transition-colors hover:bg-slate-800"
-            >
-              <Zap className="h-3.5 w-3.5 shrink-0" />
-              <span>Cepat</span>
-            </button>
             <button
               type="button"
               onClick={toggleTheme}
@@ -256,8 +235,8 @@ function AppShell() {
               {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
             </button>
           </div>
-          <p className="text-xs text-slate-600">
-            Masukkan PIN / Token server (`LOKAFIN_AUTH_TOKEN`) untuk mengakses keuangan lokal Anda.
+          <p className="text-sm text-slate-600">
+            Masukkan password untuk membuka LocaFin.
           </p>
           {authErr && (
             <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
@@ -268,7 +247,7 @@ function AppShell() {
             type="password"
             value={pin}
             onChange={(e) => setPin(e.target.value)}
-            placeholder="PIN / Token..."
+            placeholder="Password"
             className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
             required
           />
@@ -276,7 +255,7 @@ function AppShell() {
             type="submit"
             className="w-full rounded-lg bg-teal-700 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
           >
-            Buka LocaFin
+            Masuk
           </button>
         </form>
       </div>
@@ -399,32 +378,10 @@ function AppShell() {
           <div className="flex items-center gap-1.5 md:hidden">
             <button
               type="button"
-              onClick={() => setReviewMode(!reviewMode)}
-              title="Mode Review: tampilkan semua form secara terbuka"
-              className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-semibold leading-none transition-colors ${
-                reviewMode
-                  ? "border-amber-400 bg-amber-100 text-amber-900"
-                  : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <Eye className="h-3.5 w-3.5 shrink-0" />
-              <span>Mode Review</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setQuickOpen(true)}
-              title="Quick-Entry 1 Tangan"
-              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-transparent bg-slate-900 px-2.5 text-xs font-semibold leading-none text-white transition-colors hover:bg-slate-800"
-            >
-              <Zap className="h-3.5 w-3.5 shrink-0" />
-              <span>Cepat</span>
-            </button>
-            <button
-              type="button"
               onClick={toggleTheme}
               title={isDark ? "Ganti ke Mode Terang" : "Ganti ke Mode Gelap"}
               aria-label={isDark ? "Mode Terang" : "Mode Gelap"}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-700"
             >
               {isDark ? (
                 <Sun className="h-4 w-4 text-amber-400" />
@@ -435,8 +392,9 @@ function AppShell() {
             {authRequired && (
               <button
                 onClick={handleLogout}
-                title="Kunci / Keluar"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                title="Keluar"
+                aria-label="Keluar"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-700"
               >
                 <LogOut className="h-4 w-4" />
               </button>
