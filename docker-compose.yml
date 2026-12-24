@@ -1,0 +1,14 @@
+services:
+  lokafin:
+    build: .
+    container_name: lokafin-v2
+    ports:
+      - "0.0.0.0:8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - PORT=8000
+      - LOKAFIN_AUTH_TOKEN=${LOKAFIN_AUTH_TOKEN:-}
+      - TURSO_DATABASE_URL=${TURSO_DATABASE_URL:-}
+      - TURSO_AUTH_TOKEN=${TURSO_AUTH_TOKEN:-}
+    restart: unless-stopped

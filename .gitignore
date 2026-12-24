@@ -1,0 +1,27 @@
+# Local data and generated artifacts (privacy-first)
+data/
+*.csv
+*.pdf
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Frontend build & dependencies
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.env
+.env.local
+.DS_Store
+Thumbs.db

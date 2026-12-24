@@ -1,0 +1,25 @@
+[theme]
+base = "light"
+primaryColor = "#0F766E"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F1F5F9"
+textColor = "#0F172A"
+borderColor = "#CBD5E1"
+linkColor = "#0F766E"
+font = "sans-serif"
+baseRadius = "8px"
+buttonRadius = "8px"
+paddingTop = "1rem"
+paddingBottom = "2rem"
+metricValueFontSize = "1.45rem"
+metricValueFontWeight = 700
+dataframeHeaderBackgroundColor = "#0F172A"
+dataframeHeaderTextColor = "#FFFFFF"
+dataframeBorderColor = "#CBD5E1"
+chartCategoricalColors = ["#0F766E", "#0369A1", "#B45309", "#7C3AED", "#BE123C", "#047857", "#475569"]
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false
