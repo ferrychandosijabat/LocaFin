@@ -1,10 +1,11 @@
-const CACHE_NAME = "locafin-v2-7-shell";
+const CACHE_NAME = "locafin-v2-9-shell";
 const SHELL_URLS = [
   "/",
   "/index.html",
   "/manifest.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
+  "/icons/apple-touch-icon.png",
 ];
 
 self.addEventListener("install", (event) => {

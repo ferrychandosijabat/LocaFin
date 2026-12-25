@@ -19,6 +19,8 @@ interface CalendarViewProps {
   pendingCount: number;
   onOpenPending: () => void;
   onQuickAddAtDate: (dateDisplay: string) => void;
+  onOpenTransaction?: (tx: TransactionRow) => void;
+  refreshToken?: number;
 }
 
 function formatCompact(val: number): string {
@@ -42,6 +44,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   pendingCount,
   onOpenPending,
   onQuickAddAtDate,
+  onOpenTransaction,
+  refreshToken = 0,
 }) => {
   const [overview, setOverview] = useState<MonthlyOverview | null>(null);
   const [txs, setTxs] = useState<TransactionRow[]>([]);
@@ -74,6 +78,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monthKey, accountId, preferences.first_day_of_month, preferences.carry_over, preferences.ignore_future_balance]);
+
+  useEffect(() => {
+    if (refreshToken > 0) loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshToken]);
 
   const startsMonday = preferences.first_day_of_week !== "Sunday";
   const dayHeaders = startsMonday
@@ -220,7 +229,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           ) : (
             <div className="divide-y divide-slate-100">
               {selectedDayTxs.map((tx) => (
-                <div key={tx.id} className="flex items-center justify-between py-2 text-xs">
+                <div
+                  key={tx.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onOpenTransaction?.(tx)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onOpenTransaction?.(tx);
+                    }
+                  }}
+                  className="flex cursor-pointer items-center justify-between py-2 text-xs hover:bg-slate-50"
+                >
                   <div className="min-w-0 pr-2">
                     <div className="truncate font-bold text-slate-900">
                       {tx.category}

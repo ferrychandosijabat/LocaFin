@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Plus,
   Search,
   Trash2,
   X,
@@ -15,25 +14,14 @@ import { CategoryIcon } from "../components/CategoryVisuals";
 import { formatMonthLabel, stepMonthKey } from "../components/MonthHeaderBar";
 import {
   apiFetch,
-  createCategory,
-  createWallet,
   currentMonthKey,
   DashboardPayload,
   fetchMonthlyOverview,
   formatIDR,
   MonthlyOverview,
-  postTransactionIdempotent,
   Preferences,
   TransactionRow,
 } from "../lib/api";
-import { useReviewMode } from "../lib/reviewMode";
-import {
-  getLastTransferTarget,
-  getLastWallet,
-  setLastTransferTarget,
-  setLastWallet,
-  useFormDraft,
-} from "../lib/useFormDraft";
 
 function computeMonthBounds(
   mk: string,
@@ -242,6 +230,8 @@ interface Props {
   pendingCount?: number;
   monthKey?: string;
   onChangeMonth?: (next: string) => void;
+  onOpenTransaction?: (tx: TransactionRow) => void;
+  refreshToken?: number;
 }
 
 function formatDayHeader(dayKey: string, locale: string): {
@@ -260,16 +250,6 @@ function formatDayHeader(dayKey: string, locale: string): {
   };
 }
 
-function formatNowDisplay(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const h = d.getHours() % 12 || 12;
-  const min = String(d.getMinutes()).padStart(2, "0");
-  const ampm = d.getHours() < 12 ? "AM" : "PM";
-  return `${mm}/${dd}/${d.getFullYear()}, ${h}:${min} ${ampm}`;
-}
-
 export const Dashboard: React.FC<Props> = ({
   onNavigate,
   accountId,
@@ -277,8 +257,9 @@ export const Dashboard: React.FC<Props> = ({
   pendingCount = 0,
   monthKey,
   onChangeMonth,
+  onOpenTransaction,
+  refreshToken = 0,
 }) => {
-  const [reviewMode] = useReviewMode();
   const [localMonth, setLocalMonth] = useState<string>(() => currentMonthKey());
   const activeMonth = monthKey || localMonth;
   const setMonth = onChangeMonth || setLocalMonth;
@@ -301,7 +282,7 @@ export const Dashboard: React.FC<Props> = ({
   const [draftEnd, setDraftEnd] = useState("");
   const [customErr, setCustomErr] = useState<string | null>(null);
 
-  const [wallet, setWallet] = useState<string>("Semua");
+  const wallet = "Semua";
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [monthOverview, setMonthOverview] = useState<MonthlyOverview | null>(null);
   const [transactions, setTransactions] = useState<TransactionRow[]>([]);
@@ -311,46 +292,6 @@ export const Dashboard: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const txSectionRef = useRef<HTMLDivElement | null>(null);
-
-  // Manual quick entry with scoped localStorage draft persistence & last-used wallet memory
-  const [showAdd, setShowAdd] = useState(false);
-
-  useEffect(() => {
-    if (reviewMode) setShowAdd(true);
-  }, [reviewMode]);
-  const {
-    draft: txDraft,
-    setField: setTxField,
-    patchDraft: patchTxDraft,
-    isDirty: txIsDirty,
-    hasSavedDraft: txHasDraft,
-    clearDraft: clearTxDraft,
-    confirmAndDiscard: confirmDiscardTx,
-  } = useFormDraft(
-    "lokafin_draft_dashboard_manual",
-    {
-      date: formatNowDisplay(),
-      type: "Expense" as "Expense" | "Income" | "Transfer",
-      amount: "25000",
-      srcWallet: getLastWallet("BCA"),
-      dstWallet: getLastTransferTarget("SeaBank"),
-      category: "",
-      memo: "",
-    },
-    ["type", "amount", "category", "memo"]
-  );
-  const newDate = txDraft.date;
-  const newType = txDraft.type;
-  const newAmount = txDraft.amount;
-  const newSrcWallet = txDraft.srcWallet;
-  const newDstWallet = txDraft.dstWallet;
-  const newCategory = txDraft.category;
-  const newMemo = txDraft.memo;
-
-  const [showQuickCat, setShowQuickCat] = useState(false);
-  const [quickCatName, setQuickCatName] = useState("");
-  const [showQuickWallet, setShowQuickWallet] = useState(false);
-  const [quickWalletName, setQuickWalletName] = useState("");
 
   const dateLocale = preferences?.language === "en" ? "en-US" : "id-ID";
   const periodWindow = useMemo(
@@ -494,10 +435,6 @@ export const Dashboard: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    setWallet("Semua");
-  }, [accountId]);
-
-  useEffect(() => {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -515,6 +452,7 @@ export const Dashboard: React.FC<Props> = ({
     preferences?.first_day_of_month,
     preferences?.first_day_of_week,
     preferences?.carry_over,
+    refreshToken,
   ]);
 
   const handlePayBillNow = async (billId: number) => {
@@ -526,92 +464,6 @@ export const Dashboard: React.FC<Props> = ({
       setError(e instanceof Error ? e.message : "Gagal mencatat tagihan.");
     } finally {
       setBusyMsg(null);
-    }
-  };
-
-  const handleCreateTx = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const amt = parseFloat(newAmount);
-    if (!amt || amt <= 0) {
-      setError("Nominal harus lebih dari 0.");
-      return;
-    }
-    if (newType === "Transfer" && newSrcWallet === newDstWallet) {
-      setError("Dompet sumber dan dompet tujuan tidak boleh sama untuk Transfer.");
-      return;
-    }
-    const walletRaw =
-      newType === "Transfer" ? `${newSrcWallet} -> ${newDstWallet}` : newSrcWallet;
-    const resolvedCategory =
-      newType === "Transfer"
-        ? "Transfer"
-        : newCategory === "__UNLISTED__"
-        ? "Others"
-        : newCategory;
-    try {
-      const res = await postTransactionIdempotent(
-        {
-          timestamp: newDate,
-          type: newType,
-          category: resolvedCategory,
-          amount: amt,
-          currency: "IDR",
-          memo: newMemo,
-          wallet_raw: walletRaw,
-        },
-        `${newType}: ${newMemo || resolvedCategory || walletRaw}`
-      );
-      setLastWallet(newSrcWallet);
-      if (newType === "Transfer") {
-        setLastTransferTarget(newDstWallet);
-      }
-      clearTxDraft({
-        date: formatNowDisplay(),
-        type: "Expense",
-        amount: "25000",
-        srcWallet: newSrcWallet,
-        dstWallet: newDstWallet,
-        category: "",
-        memo: "",
-      });
-      setShowAdd(false);
-      if (res.queued) {
-        setBusyMsg("Sedang offline: transaksi masuk ke Offline Queue & akan dikirim otomatis saat terhubung.");
-        setTimeout(() => setBusyMsg(null), 4000);
-      } else {
-        await loadAll();
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menambah transaksi.");
-    }
-  };
-
-  const handleQuickAddCategory = async () => {
-    if (!quickCatName.trim()) return;
-    try {
-      const res = await createCategory(quickCatName.trim());
-      setQuickCatName("");
-      setShowQuickCat(false);
-      await loadAll();
-      setTxField("category", res.category);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menambah kategori.");
-    }
-  };
-
-  const handleQuickAddWallet = async () => {
-    const clean = quickWalletName.trim();
-    if (!clean) return;
-    try {
-      await createWallet(clean, 0, undefined, undefined, { account_id: accountId || 1 });
-      setQuickWalletName("");
-      setShowQuickWallet(false);
-      await loadAll();
-      setTxField("srcWallet", clean);
-      setLastWallet(clean);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menambah dompet.");
     }
   };
 
@@ -661,11 +513,7 @@ export const Dashboard: React.FC<Props> = ({
     );
   }
 
-  const walletNames = ["Semua", ...(data?.wallet_balances.map((w) => w.name) || [])];
-  const selectedWalletBal =
-    wallet === "Semua"
-      ? data?.total_combined_balance ?? 0
-      : data?.wallet_balances.find((w) => w.name === wallet)?.balance ?? 0;
+  const selectedWalletBal = data?.total_combined_balance ?? 0;
 
   return (
     <div className="space-y-6">
@@ -815,287 +663,7 @@ export const Dashboard: React.FC<Props> = ({
             )}
           </div>
         </div>
-
-        <div className="space-y-2 border-t border-slate-100 pt-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Dompet
-            </span>
-            <button
-              onClick={() => {
-                if (showAdd) {
-                  confirmDiscardTx(() => setShowAdd(false));
-                } else {
-                  setShowAdd(true);
-                }
-              }}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-            >
-              <Plus className="h-4 w-4" />
-              {txHasDraft && !showAdd ? "Lanjutkan Draf" : "Catat Manual"}
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {walletNames.map((w) => (
-              <button
-                key={w}
-                onClick={() => setWallet(w)}
-                className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                  wallet === w
-                    ? "border-slate-900 bg-slate-900 text-white"
-                    : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                {w}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
-
-      {/* Manual Transaction Modal/Inline Card */}
-      {showAdd && (
-        <form
-          onSubmit={handleCreateTx}
-          className="grid grid-cols-1 gap-3 rounded-xl border border-slate-300 bg-white p-4 shadow-sm sm:grid-cols-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(["Expense", "Income", "Transfer"] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setTxField("type", t)}
-                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                    newType === t
-                      ? t === "Income"
-                        ? "border-emerald-700 bg-emerald-700 text-white"
-                        : t === "Transfer"
-                        ? "border-sky-700 bg-sky-700 text-white"
-                        : "border-red-700 bg-red-700 text-white"
-                      : "border-slate-300 bg-slate-50 text-slate-700"
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-            {txIsDirty && (
-              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
-                Draf tersimpan otomatis
-              </span>
-            )}
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Tanggal (MM/DD/YYYY, H:MM AM/PM)
-            </label>
-            <input
-              value={newDate}
-              onChange={(e) => setTxField("date", e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              required
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Tipe</label>
-            <select
-              value={newType}
-              onChange={(e) =>
-                setTxField("type", e.target.value as "Expense" | "Income" | "Transfer")
-              }
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              <option value="Expense">Expense</option>
-              <option value="Income">Income</option>
-              <option value="Transfer">Transfer</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Nominal (IDR)
-            </label>
-            <input
-              type="number"
-              min="1"
-              step="any"
-              value={newAmount}
-              onChange={(e) => setTxField("amount", e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              required
-            />
-          </div>
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700">
-                {newType === "Transfer" ? "Dompet Sumber" : "Dompet"}
-              </label>
-              <button
-                type="button"
-                onClick={() => setShowQuickWallet((v) => !v)}
-                className="text-[11px] font-semibold text-teal-700 hover:underline"
-              >
-                {showQuickWallet ? "Tutup" : "+ Dompet Baru"}
-              </button>
-            </div>
-            {showQuickWallet && (
-              <div className="mb-2 flex gap-1">
-                <input
-                  value={quickWalletName}
-                  onChange={(e) => setQuickWalletName(e.target.value)}
-                  placeholder="Nama dompet baru..."
-                  className="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={handleQuickAddWallet}
-                  className="whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white"
-                >
-                  Simpan
-                </button>
-              </div>
-            )}
-            <select
-              value={newSrcWallet}
-              onChange={(e) => {
-                setTxField("srcWallet", e.target.value);
-                setLastWallet(e.target.value);
-              }}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              {(data?.wallet_balances.length
-                ? data.wallet_balances.map((w) => w.name)
-                : ["BCA", "SeaBank", "GoPay", "Cash"]
-              ).map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </div>
-          {newType === "Transfer" ? (
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">
-                  Dompet Tujuan
-                </label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    patchTxDraft({ srcWallet: newDstWallet, dstWallet: newSrcWallet })
-                  }
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline"
-                >
-                  <ArrowLeftRight className="h-3 w-3" />
-                  Tukar
-                </button>
-              </div>
-              <select
-                value={newDstWallet}
-                onChange={(e) => {
-                  setTxField("dstWallet", e.target.value);
-                  setLastTransferTarget(e.target.value);
-                }}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              >
-                {(data?.wallet_balances.length
-                  ? data.wallet_balances.map((w) => w.name)
-                  : ["BCA", "SeaBank", "GoPay", "Cash"]
-                ).map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">
-                  Kategori
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setShowQuickCat((v) => !v)}
-                  className="text-[11px] font-semibold text-teal-700 hover:underline"
-                >
-                  {showQuickCat ? "Tutup" : "+ Kategori Baru"}
-                </button>
-              </div>
-              {showQuickCat && (
-                <div className="mb-2 flex gap-1">
-                  <input
-                    value={quickCatName}
-                    onChange={(e) => setQuickCatName(e.target.value)}
-                    placeholder="Nama kategori baru..."
-                    className="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleQuickAddCategory}
-                    className="whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white"
-                  >
-                    Simpan
-                  </button>
-                </div>
-              )}
-              <select
-                value={newCategory}
-                onChange={(e) => setTxField("category", e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              >
-                <option value="">
-                  Otomatis dari Memo (Jika belum ada &rarr; Others)
-                </option>
-                {(data?.categories && data.categories.length > 0
-                  ? data.categories
-                  : ["Makan", "Transportasi", "Belanja", "Others"]
-                ).map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-                <option value="__UNLISTED__">
-                  Belum ada di daftar (Otomatis &rarr; Others)
-                </option>
-              </select>
-            </div>
-          )}
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Memo</label>
-            <input
-              value={newMemo}
-              onChange={(e) => setTxField("memo", e.target.value)}
-              placeholder={
-                newType === "Transfer"
-                  ? "Contoh: Pindah saldo mingguan"
-                  : "Contoh: Nasi goreng"
-              }
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
-            <button
-              type="submit"
-              className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
-            >
-              Simpan Transaksi
-            </button>
-            <button
-              type="button"
-              onClick={() => confirmDiscardTx(() => setShowAdd(false))}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Batal
-            </button>
-            {newType === "Transfer" && (
-              <span className="text-xs font-semibold text-sky-800">
-                Format tersimpan: <code className="font-mono">{newSrcWallet} &rarr; {newDstWallet}</code>
-              </span>
-            )}
-          </div>
-        </form>
-      )}
 
       {/* Streamlined Overview Card (Reference Layout) */}
       {data && (
@@ -1260,7 +828,7 @@ export const Dashboard: React.FC<Props> = ({
             Belum ada transaksi pada periode {periodWindow.label}.
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {groupedByDay.map((group) => {
               const { dayNum, weekday, monthYear } = formatDayHeader(
                 group.dayKey,
@@ -1269,24 +837,34 @@ export const Dashboard: React.FC<Props> = ({
               return (
                 <section
                   key={group.dayKey}
-                  className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
+                  className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm"
                 >
                   {/* Day Header */}
-                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                  <div className="flex items-center justify-between border-b border-slate-200 bg-slate-100 px-4 py-3">
                     <div className="flex items-center gap-3">
-                      <span className="text-2xl font-extrabold leading-none text-slate-900">
+                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-2xl font-black leading-none tracking-tight text-white shadow-sm">
                         {dayNum}
                       </span>
                       <div className="leading-tight">
-                        <div className="text-xs font-semibold text-slate-800">
+                        <div className="text-sm font-extrabold text-slate-900">
                           {weekday}
                         </div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-xs font-semibold text-slate-600">
                           {monthYear}
                         </div>
                       </div>
                     </div>
-                    <div className="text-sm font-bold text-slate-900">
+                    <div
+                      className="text-sm font-extrabold"
+                      style={{
+                        color:
+                          group.net > 0
+                            ? incomeColor
+                            : group.net < 0
+                            ? expenseColor
+                            : undefined,
+                      }}
+                    >
                       {formatIDR(group.net)}
                     </div>
                   </div>
@@ -1333,7 +911,16 @@ export const Dashboard: React.FC<Props> = ({
                       return (
                         <div
                           key={t.id}
-                          className="flex items-center justify-between gap-3 px-4 py-3 transition hover:bg-slate-50"
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => onOpenTransaction?.(t)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onOpenTransaction?.(t);
+                            }
+                          }}
+                          className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition hover:bg-slate-50"
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-3">
                             <span
@@ -1373,7 +960,10 @@ export const Dashboard: React.FC<Props> = ({
                             </div>
                             <button
                               type="button"
-                              onClick={() => handleDeleteTx(t.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (window.confirm("Hapus transaksi ini?")) handleDeleteTx(t.id);
+                              }}
                               title="Hapus transaksi"
                               className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
                             >

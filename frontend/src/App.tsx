@@ -34,6 +34,7 @@ import {
   fetchPreferences,
   Preferences,
   StagingRow,
+  TransactionRow,
 } from "./lib/api";
 import { flushOfflineQueue, getOfflineQueue } from "./lib/offlineQueue";
 import { useReviewMode } from "./lib/reviewMode";
@@ -53,6 +54,7 @@ import { RecurringBills } from "./pages/RecurringBills";
 import { SettingsHub } from "./pages/SettingsHub";
 import { StagingImport } from "./pages/StagingImport";
 import { StatisticView } from "./pages/StatisticView";
+import { TransactionPage, TransactionPageMode } from "./pages/TransactionPage";
 
 const TABS = [
   { id: "dashboard", label: "Transaction", icon: LayoutDashboard },
@@ -92,6 +94,7 @@ function AppShell() {
   const { isDark, toggleTheme } = useTheme();
   const [reviewMode, setReviewMode] = useReviewMode();
   const [quickOpen, setQuickOpen] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [tab, setTab] = useState<string>("dashboard");
   const [monthKey, setMonthKey] = useState<string>(() => currentMonthKey());
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
@@ -103,6 +106,15 @@ function AppShell() {
   const accMenuRef = useRef<HTMLDivElement | null>(null);
   const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFS);
   const [pendingCount, setPendingCount] = useState<number>(0);
+  const [txView, setTxView] = useState<{
+    mode: TransactionPageMode;
+    tx?: TransactionRow | null;
+  } | null>(null);
+  const [txRefreshToken, setTxRefreshToken] = useState(0);
+
+  useEffect(() => {
+    setTxView(null);
+  }, [tab]);
   const [quickDefaultDate, setQuickDefaultDate] = useState<string | undefined>(undefined);
   const [quickOcrBusy, setQuickOcrBusy] = useState(false);
   const [quickOcrToast, setQuickOcrToast] = useState<string | null>(null);
@@ -348,9 +360,11 @@ function AppShell() {
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-700 text-sm font-extrabold text-white">
-                LF
-              </div>
+              <img
+                src="/icons/icon-192.png"
+                alt="LocaFin"
+                className="h-9 w-9 rounded-lg object-cover"
+              />
               <h1 className="text-xl font-bold text-slate-900">LocaFin</h1>
             </div>
             <button
@@ -413,9 +427,11 @@ function AppShell() {
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-700 text-sm font-extrabold text-white">
-              LF
-            </div>
+            <img
+              src="/icons/icon-192.png"
+              alt="LocaFin"
+              className="h-9 w-9 shrink-0 rounded-lg object-cover"
+            />
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-base font-bold leading-tight text-slate-900">
@@ -568,11 +584,20 @@ function AppShell() {
             <button
               type="button"
               onClick={() => setQuickOpen(true)}
-              title="Quick-Entry 1 Tangan"
+              title="Tambah Cepat"
               className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-transparent bg-slate-900 px-2.5 text-xs font-semibold leading-none text-white transition-colors hover:bg-slate-800"
             >
               <Zap className="h-3.5 w-3.5 shrink-0" />
               <span>Cepat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTxView({ mode: "create", tx: null })}
+              title="Tambah Manual"
+              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-transparent bg-teal-700 px-2.5 text-xs font-semibold leading-none text-white transition-colors hover:bg-teal-800"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span>Manual</span>
             </button>
             <button
               type="button"
@@ -655,6 +680,20 @@ function AppShell() {
       )}
 
       <main className="mx-auto max-w-7xl px-4 pb-24 pt-5 md:py-6">
+        {txView && (
+          <TransactionPage
+            mode={txView.mode}
+            tx={txView.tx}
+            accountId={activeAccountId}
+            preferences={preferences}
+            onChangeMode={(mode) => setTxView((prev) => (prev ? { ...prev, mode } : prev))}
+            onClose={(changed) => {
+              setTxView(null);
+              if (changed) setTxRefreshToken((n) => n + 1);
+            }}
+          />
+        )}
+        <div className={txView ? "hidden" : undefined}>
         {tab === "dashboard" && (
           <Dashboard
             onNavigate={setTab}
@@ -663,6 +702,8 @@ function AppShell() {
             pendingCount={pendingCount}
             monthKey={monthKey}
             onChangeMonth={setMonthKey}
+            refreshToken={txRefreshToken}
+            onOpenTransaction={(tx) => setTxView({ mode: "detail", tx })}
           />
         )}
         {tab === "calendar" && (
@@ -677,6 +718,8 @@ function AppShell() {
               setQuickDefaultDate(dateDisplay);
               setQuickOpen(true);
             }}
+            refreshToken={txRefreshToken}
+            onOpenTransaction={(tx) => setTxView({ mode: "detail", tx })}
           />
         )}
         {tab === "statistic" && (
@@ -717,6 +760,7 @@ function AppShell() {
             onLockNow={handleLogout}
           />
         )}
+        </div>
       </main>
 
       <QuickEntrySheet
@@ -733,6 +777,53 @@ function AppShell() {
           setTimeout(() => setSyncNotice(null), 3500);
         }}
       />
+
+      {/* Mobile Add Choice Popover ("Tambah Cepat" & "Tambah Manual") */}
+      {addMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/30 md:hidden"
+          onClick={() => setAddMenuOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-x-4 bottom-20 mx-auto max-w-xs space-y-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setAddMenuOpen(false);
+                setQuickDefaultDate(undefined);
+                setQuickOpen(true);
+              }}
+              className="flex w-full items-center gap-3 rounded-xl bg-slate-900 px-4 py-3 text-left text-white transition active:scale-[0.99]"
+            >
+              <Zap className="h-5 w-5 shrink-0 text-amber-400" />
+              <div>
+                <div className="text-sm font-bold">Tambah Cepat</div>
+                <div className="text-[11px] text-slate-300">
+                  Input kilat 1 tangan atau scan struk
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAddMenuOpen(false);
+                setTxView({ mode: "create", tx: null });
+              }}
+              className="flex w-full items-center gap-3 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-left text-teal-900 transition active:scale-[0.99]"
+            >
+              <Plus className="h-5 w-5 shrink-0 text-teal-700" />
+              <div>
+                <div className="text-sm font-bold">Tambah Manual</div>
+                <div className="text-[11px] text-teal-700">
+                  Buka halaman form transaksi lengkap
+                </div>
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Mobile Bottom Navigation Bar: Transaction | Calendar | + FAB | Statistic | Wallet */}
       <nav
@@ -765,12 +856,10 @@ function AppShell() {
           <button
             type="button"
             disabled={quickOcrBusy}
-            onClick={() => {
-              setQuickDefaultDate(undefined);
-              setQuickOpen(true);
-            }}
-            title="Tambah Transaksi Cepat"
-            aria-label="Tambah Transaksi Cepat"
+            onClick={() => setAddMenuOpen((v) => !v)}
+            title="Tambah Transaksi"
+            aria-label="Tambah Transaksi"
+            aria-expanded={addMenuOpen}
             className="mx-auto -mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-teal-700 text-white shadow-lg ring-4 ring-white active:scale-95"
           >
             <Plus className="h-6 w-6" />
