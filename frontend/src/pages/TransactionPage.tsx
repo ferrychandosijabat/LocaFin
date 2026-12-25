@@ -43,14 +43,72 @@ interface TransactionPageProps {
   onClose: (changed: boolean) => void;
 }
 
-function formatNowDisplay(): string {
+function nowDatePart(): string {
   const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const h = d.getHours() % 12 || 12;
-  const min = String(d.getMinutes()).padStart(2, "0");
-  const ampm = d.getHours() < 12 ? "AM" : "PM";
-  return `${mm}/${dd}/${d.getFullYear()}, ${h}:${min} ${ampm}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
+}
+
+function nowTimePart(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(
+    d.getMinutes()
+  ).padStart(2, "0")}`;
+}
+
+function parseDateDisplayToParts(display?: string): {
+  datePart: string;
+  timePart: string;
+} | null {
+  if (!display) return null;
+  const m = display
+    .trim()
+    .match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}),\s*(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m) return null;
+  const mm = m[1].padStart(2, "0");
+  const dd = m[2].padStart(2, "0");
+  const yyyy = m[3];
+  let hh = parseInt(m[4], 10);
+  const min = m[5];
+  const ampm = m[6].toUpperCase();
+  if (ampm === "AM") {
+    if (hh === 12) hh = 0;
+  } else if (hh !== 12) {
+    hh += 12;
+  }
+  return {
+    datePart: `${yyyy}-${mm}-${dd}`,
+    timePart: `${String(hh).padStart(2, "0")}:${min}`,
+  };
+}
+
+function splitTxDateTime(tx?: TransactionRow | null): {
+  datePart: string;
+  timePart: string;
+} {
+  if (tx?.timestamp) {
+    const iso = String(tx.timestamp).trim();
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(iso)) {
+      return {
+        datePart: iso.slice(0, 10),
+        timePart: iso.slice(11, 16),
+      };
+    }
+  }
+  const fromDisplay = parseDateDisplayToParts(tx?.date_display);
+  if (fromDisplay) return fromDisplay;
+  return { datePart: nowDatePart(), timePart: nowTimePart() };
+}
+
+function combineDateTimeToDisplay(datePart: string, timePart: string): string {
+  const [yyyy, mm, dd] = datePart.split("-");
+  const [hStr, mStr] = (timePart || "00:00").split(":");
+  const h24 = parseInt(hStr || "0", 10);
+  const min = (mStr || "00").padStart(2, "0");
+  const ampm = h24 < 12 ? "AM" : "PM";
+  const h12 = h24 % 12 || 12;
+  return `${mm}/${dd}/${yyyy}, ${h12}:${min} ${ampm}`;
 }
 
 function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
@@ -82,8 +140,10 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
 
   const initialSrc = tx ? tx.source_wallet || tx.wallet_raw : getLastWallet("BCA");
   const initialDst = tx ? tx.target_wallet || "" : getLastTransferTarget("SeaBank");
+  const initialDT = splitTxDateTime(tx);
 
-  const [date, setDate] = useState(tx ? tx.date_display : formatNowDisplay());
+  const [datePart, setDatePart] = useState(initialDT.datePart);
+  const [timePart, setTimePart] = useState(initialDT.timePart);
   const [type, setType] = useState<"Expense" | "Income" | "Transfer">(
     tx ? tx.type : "Expense"
   );
@@ -103,6 +163,8 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
     if (mode === "create" || !tx) {
       let restored: Partial<{
         date: string;
+        datePart: string;
+        timePart: string;
         type: "Expense" | "Income" | "Transfer";
         amount: string;
         srcWallet: string;
@@ -117,7 +179,9 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
       } catch {
         restored = null;
       }
-      setDate(restored?.date || formatNowDisplay());
+      const parsedOld = parseDateDisplayToParts(restored?.date);
+      setDatePart(restored?.datePart || parsedOld?.datePart || nowDatePart());
+      setTimePart(restored?.timePart || parsedOld?.timePart || nowTimePart());
       setType(restored?.type || "Expense");
       setAmount(restored?.amount || "");
       setSrcWallet(restored?.srcWallet || getLastWallet("BCA"));
@@ -126,7 +190,9 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
       setSubcategory(restored?.subcategory || "");
       setMemo(restored?.memo || "");
     } else {
-      setDate(tx.date_display);
+      const dt = splitTxDateTime(tx);
+      setDatePart(dt.datePart);
+      setTimePart(dt.timePart);
       setType(tx.type);
       setAmount(String(Math.abs(tx.amount)));
       setSrcWallet(tx.source_wallet || tx.wallet_raw);
@@ -146,7 +212,8 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
       window.localStorage.setItem(
         MANUAL_DRAFT_KEY,
         JSON.stringify({
-          date,
+          datePart,
+          timePart,
           type,
           amount,
           srcWallet,
@@ -159,7 +226,18 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
     } catch {
       // ignore storage errors
     }
-  }, [mode, date, type, amount, srcWallet, dstWallet, category, subcategory, memo]);
+  }, [
+    mode,
+    datePart,
+    timePart,
+    type,
+    amount,
+    srcWallet,
+    dstWallet,
+    category,
+    subcategory,
+    memo,
+  ]);
 
   useEffect(() => {
     fetchCategoryDetails()
@@ -219,8 +297,8 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
       setErr("Nominal harus lebih dari 0.");
       return null;
     }
-    if (!date.trim()) {
-      setErr("Tanggal wajib diisi (format MM/DD/YYYY, H:MM AM/PM).");
+    if (!datePart || !timePart) {
+      setErr("Tanggal dan waktu wajib diisi.");
       return null;
     }
     if (!srcWallet) {
@@ -238,7 +316,7 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
       }
     }
     return {
-      timestamp: date.trim(),
+      timestamp: combineDateTimeToDisplay(datePart, timePart),
       type,
       category: type === "Transfer" ? "Transfer" : category || "Others",
       subcategory: type === "Transfer" ? "" : subcategory,
@@ -501,16 +579,31 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
           ))}
         </div>
 
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">
-            Tanggal (MM/DD/YYYY, H:MM AM/PM)
-          </label>
-          <input
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            required
-          />
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Tanggal
+            </label>
+            <input
+              type="date"
+              value={datePart}
+              onChange={(e) => setDatePart(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Waktu
+            </label>
+            <input
+              type="time"
+              value={timePart}
+              onChange={(e) => setTimePart(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              required
+            />
+          </div>
         </div>
 
         <div>
