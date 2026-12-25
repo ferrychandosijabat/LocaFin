@@ -287,15 +287,14 @@ export const StagingImport: React.FC = () => {
           <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-teal-400 bg-teal-50 p-5 text-center hover:bg-teal-100">
             <Camera className="h-6 w-6 text-teal-800" />
             <span className="text-sm font-semibold text-teal-900">
-              Foto Struk / Bukti Transfer (Kamera HP)
+              Foto Struk / Pilih Gambar (Kamera &amp; Galeri)
             </span>
             <span className="text-xs text-teal-800">
-              Membuka kamera / galeri HP &rarr; /api/ingest/ocr
+              Ambil foto langsung atau pilih gambar struk dari galeri/file &rarr; /api/ingest/ocr
             </span>
             <input
               type="file"
               accept="image/*"
-              capture="environment"
               onChange={(e) => handleMobileCameraOcr(e.target.files)}
               className="hidden"
             />

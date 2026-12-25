@@ -3,6 +3,10 @@ import {
   ArrowDownRight,
   ArrowLeft,
   ArrowUpRight,
+  CalendarRange,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Palette,
   Plus,
   Search,
@@ -17,6 +21,9 @@ import {
   CategoryIcon,
   CategoryIconGroup,
 } from "../components/CategoryVisuals";
+import { DailyTransactionList } from "../components/DailyTransactionList";
+import { stepMonthKey } from "../components/MonthHeaderBar";
+import { WalletIcon } from "../components/WalletVisuals";
 import {
   cardSurfaceStyle,
   ColorPickerPanel,
@@ -28,15 +35,24 @@ import {
   CategoryDetail,
   createCategory,
   createSubcategoryApi,
+  currentMonthKey,
   deleteCategory,
   deleteSubcategoryApi,
   fetchCategoryDetails,
   fetchWallets,
   formatIDR,
+  Preferences,
   TransactionRow,
   updateCategoryStyle,
   WalletBalance,
 } from "../lib/api";
+import {
+  addDaysIso,
+  PERIOD_MODE_OPTIONS,
+  PeriodMode,
+  resolvePeriodWindow,
+  toIsoDateLocal,
+} from "../lib/period";
 import { useReviewMode } from "../lib/reviewMode";
 import { useTheme } from "../lib/theme";
 import { confirmIfDirty } from "../lib/useFormDraft";
@@ -55,9 +71,11 @@ interface CategoryRule {
 const PERIOD_CHIPS = ["Semua", "Bulan Ini", "Bulan Lalu", "30 Hari Terakhir"] as const;
 
 export const CategoriesDashboard: React.FC<{
+  accountId?: number | null;
+  preferences?: Preferences;
   refreshToken?: number;
   onOpenTransaction?: (tx: TransactionRow) => void;
-}> = ({ refreshToken = 0, onOpenTransaction }) => {
+}> = ({ accountId, preferences, refreshToken = 0, onOpenTransaction }) => {
   const { isDark } = useTheme();
   const [reviewMode] = useReviewMode();
   const [period, setPeriod] = useState<string>("Semua");
@@ -66,14 +84,67 @@ export const CategoriesDashboard: React.FC<{
   const [catSearch, setCatSearch] = useState("");
   const [sortBy, setSortBy] = useState<"expense" | "count" | "name">("expense");
 
-  // Selected category for click-to-inspect all transactions
+  // Selected category detail / transactions sub-page
   const [selectedCatName, setSelectedCatName] = useState<string | null>(null);
+  const [catView, setCatView] = useState<"detail" | "transactions">("detail");
+  const [selectedWalletFilter, setSelectedWalletFilter] = useState<string | null>(null);
   const [catTxs, setCatTxs] = useState<TransactionRow[]>([]);
   const [txLoading, setTxLoading] = useState(false);
   const [txSearch, setTxSearch] = useState("");
   const [txTypeFilter, setTxTypeFilter] = useState("Semua");
-  const [txWalletFilter, setTxWalletFilter] = useState("Semua");
-  const ledgerRef = useRef<HTMLDivElement | null>(null);
+
+  // Category "Lihat Semua" period state
+  const [periodMode, setPeriodMode] = useState<PeriodMode>("Monthly");
+  const [activeMonth, setActiveMonth] = useState<string>(() => currentMonthKey());
+  const [anchorDate, setAnchorDate] = useState<string>(() => toIsoDateLocal(new Date()));
+  const [anchorQuarter, setAnchorQuarter] = useState<{ year: number; q: number }>(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), q: Math.floor(now.getMonth() / 3) + 1 };
+  });
+  const [anchorYear, setAnchorYear] = useState<number>(() => new Date().getFullYear());
+  const [customRange, setCustomRange] = useState<{ start: string; end: string }>(() => ({
+    start: `${currentMonthKey()}-01`,
+    end: toIsoDateLocal(new Date()),
+  }));
+  const [periodMenuOpen, setPeriodMenuOpen] = useState(false);
+  const periodMenuRef = useRef<HTMLDivElement | null>(null);
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [draftStart, setDraftStart] = useState("");
+  const [draftEnd, setDraftEnd] = useState("");
+  const [customErr, setCustomErr] = useState<string | null>(null);
+  const [periodTxs, setPeriodTxs] = useState<TransactionRow[]>([]);
+  const [periodLoading, setPeriodLoading] = useState(false);
+
+  const dateLocale = preferences?.language === "en" ? "en-US" : "id-ID";
+  const incomeColor = preferences?.income_color || "#059669";
+  const expenseColor = preferences?.expense_color || "#DC2626";
+
+  const periodWindow = useMemo(
+    () =>
+      resolvePeriodWindow({
+        mode: periodMode,
+        activeMonth,
+        anchorDate,
+        anchorQuarter,
+        anchorYear,
+        customRange,
+        firstDayOfMonth: preferences?.first_day_of_month ?? 1,
+        firstDayOfWeek:
+          preferences?.first_day_of_week === "Sunday" ? "Sunday" : "Monday",
+        locale: dateLocale,
+      }),
+    [
+      periodMode,
+      activeMonth,
+      anchorDate,
+      anchorQuarter,
+      anchorYear,
+      customRange,
+      preferences?.first_day_of_month,
+      preferences?.first_day_of_week,
+      dateLocale,
+    ]
+  );
 
   // Create / Customize Category Editor state
   const [editorMode, setEditorMode] = useState<"closed" | "create" | "edit">("closed");
@@ -97,13 +168,18 @@ export const CategoriesDashboard: React.FC<{
         // ignore
       }
     }
-  }, [editorMode, selectedCatName]);
+  }, [editorMode, selectedCatName, catView]);
 
   useEffect(() => {
     const onBack = (e: Event) => {
       if (editorMode !== "closed") {
         e.preventDefault();
         closeEditorWithConfirm();
+        return;
+      }
+      if (selectedCatName && catView === "transactions") {
+        e.preventDefault();
+        setCatView("detail");
         return;
       }
       if (selectedCatName) {
@@ -114,7 +190,21 @@ export const CategoriesDashboard: React.FC<{
     window.addEventListener("mc-back", onBack);
     return () => window.removeEventListener("mc-back", onBack);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editorMode, selectedCatName, editorDirty, cName, cKeywords, cColor, cIcon]);
+  }, [editorMode, selectedCatName, catView, editorDirty, cName, cKeywords, cColor, cIcon]);
+
+  useEffect(() => {
+    if (!periodMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (
+        periodMenuRef.current &&
+        !periodMenuRef.current.contains(e.target as Node)
+      ) {
+        setPeriodMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    return () => document.removeEventListener("mousedown", onOutside);
+  }, [periodMenuOpen]);
 
   // Persist create-category draft in localStorage while editing
   useEffect(() => {
@@ -181,18 +271,13 @@ export const CategoriesDashboard: React.FC<{
     }
   };
 
-  const loadCategoryTransactions = async (
-    catName: string,
-    search = txSearch,
-    tType = txTypeFilter,
-    walletName = txWalletFilter
-  ) => {
+  const loadCategoryTransactions = async (catName: string) => {
     setTxLoading(true);
     try {
-      const params = new URLSearchParams({ category: catName });
-      if (tType !== "Semua") params.set("tx_type", tType);
-      if (walletName !== "Semua") params.set("wallet", walletName);
-      if (search.trim()) params.set("search_memo", search.trim());
+      const params = new URLSearchParams({ category: catName, limit: "2000" });
+      if (accountId !== undefined && accountId !== null) {
+        params.set("account_id", String(accountId));
+      }
       const res = await apiFetch<{ items: TransactionRow[] }>(
         `/api/transactions?${params.toString()}`
       );
@@ -204,13 +289,41 @@ export const CategoriesDashboard: React.FC<{
     }
   };
 
+  const loadPeriodCategoryTransactions = async (catName: string) => {
+    setPeriodLoading(true);
+    try {
+      const params = new URLSearchParams({ category: catName, limit: "2000" });
+      if (periodWindow.startDt && periodWindow.endDt) {
+        params.set("start_dt", periodWindow.startDt);
+        params.set("end_dt", periodWindow.endDt);
+      }
+      if (txTypeFilter !== "Semua") params.set("tx_type", txTypeFilter);
+      if (selectedWalletFilter) params.set("wallet", selectedWalletFilter);
+      if (txSearch.trim()) params.set("search_memo", txSearch.trim());
+      if (accountId !== undefined && accountId !== null) {
+        params.set("account_id", String(accountId));
+      }
+      const res = await apiFetch<{ items: TransactionRow[] }>(
+        `/api/transactions?${params.toString()}`
+      );
+      setPeriodTxs(res.items || []);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal memuat transaksi kategori.");
+    } finally {
+      setPeriodLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadAll(period);
     if (selectedCatName) {
-      loadCategoryTransactions(selectedCatName, txSearch, txTypeFilter, txWalletFilter);
+      loadCategoryTransactions(selectedCatName);
+      if (catView === "transactions") {
+        loadPeriodCategoryTransactions(selectedCatName);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [period, refreshToken]);
+  }, [period, refreshToken, accountId]);
 
   useEffect(() => {
     if (reviewMode && editorMode === "closed") {
@@ -221,10 +334,32 @@ export const CategoriesDashboard: React.FC<{
 
   useEffect(() => {
     if (selectedCatName) {
-      loadCategoryTransactions(selectedCatName, txSearch, txTypeFilter, txWalletFilter);
+      loadCategoryTransactions(selectedCatName);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedCatName, txTypeFilter, txWalletFilter]);
+  }, [selectedCatName]);
+
+  useEffect(() => {
+    if (selectedCatName && catView === "transactions") {
+      loadPeriodCategoryTransactions(selectedCatName);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    selectedCatName,
+    catView,
+    periodMode,
+    activeMonth,
+    anchorDate,
+    anchorQuarter.year,
+    anchorQuarter.q,
+    anchorYear,
+    customRange.start,
+    customRange.end,
+    txTypeFilter,
+    selectedWalletFilter,
+    preferences?.first_day_of_month,
+    preferences?.first_day_of_week,
+  ]);
 
   const filteredIcons = useMemo(() => {
     const q = iconQuery.trim().toLowerCase();
@@ -262,12 +397,10 @@ export const CategoriesDashboard: React.FC<{
 
   const handleSelectCategory = (c: CategoryDetail) => {
     setSelectedCatName(c.name);
+    setCatView("detail");
+    setSelectedWalletFilter(null);
     setTxSearch("");
     setTxTypeFilter("Semua");
-    setTxWalletFilter("Semua");
-    setTimeout(() => {
-      ledgerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 60);
   };
 
   const openCreateEditor = () => {
@@ -468,6 +601,126 @@ export const CategoriesDashboard: React.FC<{
     }, null);
   }, [categories]);
   const selectedCatObj = categories.find((c) => c.name === selectedCatName) || null;
+
+  const categoryStylesMap = useMemo(() => {
+    const obj: Record<string, { color: string; icon: string }> = {};
+    for (const c of categories) {
+      obj[c.name] = { color: c.color, icon: c.icon };
+    }
+    return obj;
+  }, [categories]);
+
+  const walletObjMap = useMemo(() => {
+    const map = new Map<string, WalletBalance>();
+    for (const w of wallets) map.set(w.name, w);
+    return map;
+  }, [wallets]);
+
+  const catDetailStats = useMemo(() => {
+    let incomeCount = 0;
+    let expenseCount = 0;
+    let totalIncome = 0;
+    let totalExpense = 0;
+    const byWallet = new Map<
+      string,
+      { wallet: string; count: number; total: number }
+    >();
+    for (const t of catTxs) {
+      if (t.type === "Income") {
+        incomeCount += 1;
+        totalIncome += Math.abs(t.amount);
+      } else if (t.type === "Expense") {
+        expenseCount += 1;
+        totalExpense += Math.abs(t.amount);
+      }
+      const wName = t.wallet_raw || "-";
+      const cur = byWallet.get(wName) || { wallet: wName, count: 0, total: 0 };
+      cur.count += 1;
+      cur.total += t.type === "Income" ? Math.abs(t.amount) : -Math.abs(t.amount);
+      byWallet.set(wName, cur);
+    }
+    const walletList = Array.from(byWallet.values()).sort(
+      (a, b) => Math.abs(b.total) - Math.abs(a.total)
+    );
+    return {
+      incomeCount,
+      expenseCount,
+      totalCount: catTxs.length,
+      totalIncome,
+      totalExpense,
+      net: totalIncome - totalExpense,
+      walletList,
+    };
+  }, [catTxs]);
+
+  const periodOverview = useMemo(() => {
+    let totalIn = 0;
+    let totalOut = 0;
+    for (const t of periodTxs) {
+      if (t.type === "Income") totalIn += Math.abs(t.amount);
+      else if (t.type === "Expense") totalOut += Math.abs(t.amount);
+    }
+    return { totalIn, totalOut, net: totalIn - totalOut };
+  }, [periodTxs]);
+
+  const stepPeriod = (delta: -1 | 1) => {
+    if (periodMode === "Daily") {
+      setAnchorDate((d) => addDaysIso(d, delta));
+    } else if (periodMode === "Weekly") {
+      setAnchorDate((d) => addDaysIso(d, delta * 7));
+    } else if (periodMode === "Monthly") {
+      setActiveMonth((m) => stepMonthKey(m, delta));
+    } else if (periodMode === "Quarterly") {
+      setAnchorQuarter((cur) => {
+        let q = cur.q + delta;
+        let year = cur.year;
+        if (q < 1) {
+          q = 4;
+          year -= 1;
+        } else if (q > 4) {
+          q = 1;
+          year += 1;
+        }
+        return { year, q };
+      });
+    } else if (periodMode === "Yearly") {
+      setAnchorYear((y) => y + delta);
+    }
+  };
+
+  const resetPeriodToCurrent = () => {
+    const now = new Date();
+    setAnchorDate(toIsoDateLocal(now));
+    setActiveMonth(currentMonthKey());
+    setAnchorQuarter({
+      year: now.getFullYear(),
+      q: Math.floor(now.getMonth() / 3) + 1,
+    });
+    setAnchorYear(now.getFullYear());
+  };
+
+  const openCustomModal = () => {
+    setDraftStart(customRange.start);
+    setDraftEnd(customRange.end);
+    setCustomErr(null);
+    setPeriodMenuOpen(false);
+    setCustomModalOpen(true);
+  };
+
+  const applyCustomModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftStart || !draftEnd) {
+      setCustomErr("Start date dan End date wajib diisi.");
+      return;
+    }
+    if (draftStart > draftEnd) {
+      setCustomErr("Start date tidak boleh lebih besar dari End date.");
+      return;
+    }
+    setCustomRange({ start: draftStart, end: draftEnd });
+    setPeriodMode("Custom");
+    setCustomModalOpen(false);
+  };
 
   if (editorMode !== "closed") {
     return (
@@ -789,6 +1042,569 @@ export const CategoriesDashboard: React.FC<{
     );
   }
 
+  /* -------------------- Page: Category "Lihat Semua" (Dashboard-like) -------------------- */
+  if (selectedCatObj && catView === "transactions") {
+    const accent = selectedCatObj.color || "#0F766E";
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setCatView("detail")}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Kembali ke Detail {selectedCatObj.name}
+          </button>
+
+          <div className="flex items-center gap-2">
+            <span
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-white"
+              style={{ backgroundColor: accent }}
+            >
+              <CategoryIcon icon={selectedCatObj.icon} className="h-4 w-4" />
+            </span>
+            <select
+              value={selectedCatObj.name}
+              onChange={(e) => {
+                setSelectedCatName(e.target.value);
+                setTxSearch("");
+              }}
+              aria-label="Ganti kategori"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800"
+            >
+              {categories.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Period Stepper & Mode Filter */}
+        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {periodWindow.canStep && (
+                <button
+                  type="button"
+                  onClick={() => stepPeriod(-1)}
+                  aria-label="Periode sebelumnya"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+              )}
+
+              <div className="flex min-w-0 flex-1 flex-col items-center text-center">
+                <span className="truncate text-sm font-bold text-slate-900">
+                  {periodWindow.label}
+                </span>
+                {periodWindow.canStep && !periodWindow.isCurrent && (
+                  <button
+                    type="button"
+                    onClick={resetPeriodToCurrent}
+                    className="mt-0.5 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700 hover:bg-teal-100"
+                  >
+                    Sekarang
+                  </button>
+                )}
+                {periodMode === "Custom" && (
+                  <button
+                    type="button"
+                    onClick={openCustomModal}
+                    className="mt-0.5 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700 hover:bg-teal-100"
+                  >
+                    Ubah Tanggal
+                  </button>
+                )}
+              </div>
+
+              {periodWindow.canStep && (
+                <button
+                  type="button"
+                  onClick={() => stepPeriod(1)}
+                  aria-label="Periode berikutnya"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <div ref={periodMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                aria-label="Pilih periode"
+                aria-expanded={periodMenuOpen}
+                onClick={() => setPeriodMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+              >
+                <CalendarRange className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                <span>{periodMode}</span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              </button>
+
+              {periodMenuOpen && (
+                <div
+                  role="radiogroup"
+                  aria-label="Mode periode"
+                  className="absolute right-0 top-full z-40 mt-1.5 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
+                >
+                  {PERIOD_MODE_OPTIONS.map((opt) => {
+                    const selected = periodMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          if (opt.value === "Custom") {
+                            openCustomModal();
+                          } else {
+                            setPeriodMode(opt.value);
+                            setPeriodMenuOpen(false);
+                          }
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
+                          selected
+                            ? "bg-teal-50 text-teal-900"
+                            : "text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                            selected ? "border-teal-700" : "border-slate-300"
+                          }`}
+                        >
+                          {selected && (
+                            <span className="h-2 w-2 rounded-full bg-teal-700" />
+                          )}
+                        </span>
+                        <span className="min-w-0 flex-1 leading-tight">
+                          <span className="block text-xs font-bold">{opt.label}</span>
+                          <span className="block text-[10px] text-slate-500">
+                            {opt.desc}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Overview Card for this Category */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Overview · {selectedCatObj.name}
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                {periodWindow.label}
+                {selectedWalletFilter ? ` · ${selectedWalletFilter}` : ""}
+              </p>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Transaksi
+              </div>
+              <div className="text-sm font-extrabold text-slate-900">
+                {periodTxs.length} item
+              </div>
+            </div>
+          </div>
+          <div className="space-y-1.5 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-600">Masuk</span>
+              <span className="font-bold" style={{ color: incomeColor }}>
+                {formatIDR(periodOverview.totalIn)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-600">Keluar</span>
+              <span className="font-bold" style={{ color: expenseColor }}>
+                {formatIDR(-periodOverview.totalOut)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between border-t border-slate-100 pt-2">
+              <span className="font-semibold text-slate-700">Total</span>
+              <span className="font-extrabold text-slate-900">
+                {formatIDR(periodOverview.net)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Search, Type & Active Wallet Filter */}
+        <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+          {selectedWalletFilter && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs">
+              <span className="font-semibold text-teal-900">
+                Filter Dompet: <strong>{selectedWalletFilter}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedWalletFilter(null)}
+                className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+              >
+                <X className="h-3 w-3" />
+                Tampilkan Semua Dompet
+              </button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[12rem] flex-1">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                value={txSearch}
+                onChange={(e) => setTxSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    loadPeriodCategoryTransactions(selectedCatObj.name);
+                  }
+                }}
+                placeholder="Cari memo atau catatan..."
+                className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-sm"
+              />
+            </div>
+            <select
+              value={txTypeFilter}
+              onChange={(e) => setTxTypeFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+            >
+              <option value="Semua">Semua Tipe</option>
+              <option value="Expense">Expense</option>
+              <option value="Income">Income</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => loadPeriodCategoryTransactions(selectedCatObj.name)}
+              className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              Terapkan
+            </button>
+          </div>
+        </div>
+
+        {/* Daily Grouped Cards */}
+        {periodLoading ? (
+          <div className="rounded-xl border border-slate-200 bg-white py-10 text-center text-xs text-slate-500">
+            Memuat transaksi...
+          </div>
+        ) : (
+          <DailyTransactionList
+            transactions={periodTxs}
+            categoryStyles={categoryStylesMap}
+            walletScope={selectedWalletFilter || "Semua"}
+            dateLocale={dateLocale}
+            incomeColor={incomeColor}
+            expenseColor={expenseColor}
+            emptyMessage={`Belum ada transaksi kategori ${selectedCatObj.name} untuk periode ${periodWindow.label}.`}
+            onOpenTransaction={onOpenTransaction}
+            onDeleteTransaction={handleDeleteTx}
+          />
+        )}
+
+        {customModalOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+            onClick={() => setCustomModalOpen(false)}
+          >
+            <form
+              onSubmit={applyCustomModal}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-slate-900">
+                  Pilih Rentang Waktu
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setCustomModalOpen(false)}
+                  aria-label="Tutup"
+                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {customErr && (
+                <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
+                  {customErr}
+                </div>
+              )}
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Start Date
+                  </label>
+                  <input
+                    type="date"
+                    value={draftStart}
+                    onChange={(e) => setDraftStart(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    End Date
+                  </label>
+                  <input
+                    type="date"
+                    value={draftEnd}
+                    onChange={(e) => setDraftEnd(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    required
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCustomModalOpen(false)}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                >
+                  Terapkan
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /* -------------------- Page: Category Detail -------------------- */
+  if (selectedCatObj) {
+    const accent = selectedCatObj.color || "#0F766E";
+    return (
+      <div className="mx-auto max-w-3xl space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedCatName(null)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Kembali
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openEditEditor(selectedCatObj)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            <Palette className="h-3.5 w-3.5" />
+            Kustomisasi
+          </button>
+        </div>
+
+        {error && (
+          <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
+            {error}
+          </div>
+        )}
+        {msg && (
+          <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+            {msg}
+          </div>
+        )}
+
+        {/* Category Header Card with Switcher */}
+        <div
+          className="rounded-2xl border p-5 shadow-sm"
+          style={cardSurfaceStyle(accent, false, isDark)}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
+                style={{ backgroundColor: accent }}
+              >
+                <CategoryIcon icon={selectedCatObj.icon} className="h-6 w-6" />
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Kategori
+                </div>
+                <select
+                  value={selectedCatObj.name}
+                  onChange={(e) => setSelectedCatName(e.target.value)}
+                  aria-label="Ganti kategori"
+                  className="mt-0.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-base font-extrabold text-slate-900"
+                >
+                  {categories.map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="text-right">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Total Netto
+              </div>
+              <div
+                className="text-2xl font-black"
+                style={{
+                  color:
+                    catDetailStats.net > 0
+                      ? incomeColor
+                      : catDetailStats.net < 0
+                      ? expenseColor
+                      : undefined,
+                }}
+              >
+                {formatIDR(catDetailStats.net)}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-200/70 pt-3 text-center">
+            <div className="rounded-lg bg-white/80 p-2">
+              <div className="text-[11px] font-semibold text-slate-500">Masuk</div>
+              <div className="text-base font-extrabold text-emerald-700">
+                {catDetailStats.incomeCount}
+              </div>
+            </div>
+            <div className="rounded-lg bg-white/80 p-2">
+              <div className="text-[11px] font-semibold text-slate-500">Keluar</div>
+              <div className="text-base font-extrabold text-red-700">
+                {catDetailStats.expenseCount}
+              </div>
+            </div>
+            <div className="rounded-lg bg-white/80 p-2">
+              <div className="text-[11px] font-semibold text-slate-500">Total</div>
+              <div className="text-base font-extrabold text-slate-900">
+                {catDetailStats.totalCount}
+              </div>
+            </div>
+          </div>
+
+          {(selectedCatObj.subcategories || []).length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-3">
+              <span className="text-[11px] font-semibold text-slate-500">
+                Subkategori:
+              </span>
+              {(selectedCatObj.subcategories || []).map((s) => (
+                <span
+                  key={s.id}
+                  className="rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-800"
+                >
+                  {s.name}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Wallet Breakdown List + "Lihat Semua" */}
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Ringkasan Dompet ({catDetailStats.walletList.length})
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Klik dompet untuk melihat transaksi {selectedCatObj.name} pada dompet tersebut
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedWalletFilter(null);
+                setCatView("transactions");
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              <span>Lihat Semua</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {txLoading ? (
+            <div className="py-8 text-center text-xs text-slate-500">
+              Memuat ringkasan transaksi...
+            </div>
+          ) : catDetailStats.walletList.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-500">
+              Belum ada transaksi pada kategori ini.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {catDetailStats.walletList.map((row) => {
+                const wObj = walletObjMap.get(row.wallet);
+                const wColor = wObj?.color || "#0F766E";
+                return (
+                  <button
+                    key={row.wallet}
+                    type="button"
+                    onClick={() => {
+                      setSelectedWalletFilter(row.wallet);
+                      setCatView("transactions");
+                    }}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-slate-50"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white"
+                        style={{ backgroundColor: wColor }}
+                      >
+                        <WalletIcon
+                          icon={wObj?.icon || "wallet"}
+                          className="h-4 w-4"
+                        />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-slate-900">
+                          {row.wallet}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {row.count} transaksi
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className="text-sm font-extrabold"
+                        style={{
+                          color:
+                            row.total > 0
+                              ? incomeColor
+                              : row.total < 0
+                              ? expenseColor
+                              : undefined,
+                        }}
+                      >
+                        {formatIDR(row.total)}
+                      </span>
+                      <ChevronRight className="h-4 w-4 text-slate-400" />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Header & Summary KPIs */}
@@ -1017,185 +1833,6 @@ export const CategoriesDashboard: React.FC<{
           );
         })}
       </div>
-
-      {/* Clicked Category All-Transactions Drawer/Section */}
-      {selectedCatObj && (
-        <div
-          ref={ledgerRef}
-          className="space-y-4 rounded-xl border-2 bg-white p-5 shadow-sm"
-          style={{ borderColor: selectedCatObj.color || "#0F766E" }}
-        >
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl p-3"
-            style={{
-              backgroundColor: hexToRgba(selectedCatObj.color || "#0F766E", 0.1),
-            }}
-          >
-            <div className="flex items-center gap-3">
-              <div
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-white"
-                style={{ backgroundColor: selectedCatObj.color || "#0F766E" }}
-              >
-                <CategoryIcon icon={selectedCatObj.icon} className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Semua Transaksi Kategori {selectedCatObj.name} ({catTxs.length})
-                </h3>
-                <p className="text-xs text-slate-600">
-                  Total Keluar ({period}):{" "}
-                  <strong>{formatIDR(selectedCatObj.total_expense)}</strong> · Masuk:{" "}
-                  <strong className="text-emerald-700">
-                    {formatIDR(selectedCatObj.total_income)}
-                  </strong>
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="absolute left-2.5 top-2 h-4 w-4 text-slate-400" />
-                <input
-                  value={txSearch}
-                  onChange={(e) => setTxSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      loadCategoryTransactions(
-                        selectedCatObj.name,
-                        txSearch,
-                        txTypeFilter,
-                        txWalletFilter
-                      );
-                    }
-                  }}
-                  placeholder="Cari memo..."
-                  className="rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs"
-                />
-              </div>
-              <select
-                value={txTypeFilter}
-                onChange={(e) => setTxTypeFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-              >
-                <option value="Semua">Semua Tipe</option>
-                <option value="Expense">Expense</option>
-                <option value="Income">Income</option>
-              </select>
-              <select
-                value={txWalletFilter}
-                onChange={(e) => setTxWalletFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-              >
-                <option value="Semua">Semua Dompet</option>
-                {wallets.map((w) => (
-                  <option key={w.id} value={w.name}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                onClick={() =>
-                  loadCategoryTransactions(
-                    selectedCatObj.name,
-                    txSearch,
-                    txTypeFilter,
-                    txWalletFilter
-                  )
-                }
-                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                Cari
-              </button>
-              <button
-                onClick={() => setSelectedCatName(null)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-              >
-                Tutup
-              </button>
-            </div>
-          </div>
-
-          <div className="max-h-[480px] overflow-auto rounded-lg border border-slate-200">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-              <thead className="sticky top-0 z-20 bg-slate-900 text-white">
-                <tr>
-                  <th className="px-3 py-2.5 font-semibold">Tanggal</th>
-                  <th className="px-3 py-2.5 font-semibold">Tipe</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Nominal</th>
-                  <th className="px-3 py-2.5 font-semibold">Memo</th>
-                  <th className="px-3 py-2.5 font-semibold">Dompet</th>
-                  <th className="px-3 py-2.5 font-semibold text-center">Hapus</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
-                {txLoading ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-500">
-                      Memuat semua transaksi kategori {selectedCatObj.name}...
-                    </td>
-                  </tr>
-                ) : catTxs.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-500">
-                      Belum ada transaksi pada kategori ini.
-                    </td>
-                  </tr>
-                ) : (
-                    catTxs.map((t) => (
-                    <tr
-                      key={t.id}
-                      onClick={() => onOpenTransaction?.(t)}
-                      className="cursor-pointer hover:bg-slate-50"
-                    >
-                      <td className="whitespace-nowrap px-3 py-2 text-slate-700">
-                        {t.date_display}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2">
-                        <span
-                          className={`inline-flex rounded-full px-2 py-0.5 font-semibold ${
-                            t.type === "Income"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-red-100 text-red-800"
-                          }`}
-                        >
-                          {t.type}
-                        </span>
-                      </td>
-                      <td
-                        className={`whitespace-nowrap px-3 py-2 text-right font-bold ${
-                          t.amount >= 0 ? "text-emerald-700" : "text-red-700"
-                        }`}
-                      >
-                        {formatIDR(t.amount, true)}
-                      </td>
-                      <td className="max-w-xs truncate px-3 py-2 text-slate-600">
-                        {t.memo || "-"}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-slate-700">
-                        {t.wallet_raw}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-center">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (window.confirm("Hapus transaksi ini?")) {
-                              handleDeleteTx(t.id);
-                            }
-                          }}
-                          title="Hapus transaksi"
-                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
 
       {/* Auto-Categorization Rules Manager */}
       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">

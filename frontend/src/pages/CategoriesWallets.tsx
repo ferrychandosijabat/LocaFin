@@ -278,6 +278,7 @@ export const CategoriesWallets: React.FC<{
   // Selected wallet detail / transactions sub-page
   const [selectedWalletName, setSelectedWalletName] = useState<string | null>(null);
   const [walletView, setWalletView] = useState<"detail" | "transactions">("detail");
+  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string | null>(null);
   const [walletTxs, setWalletTxs] = useState<TransactionRow[]>([]);
   const [txLoading, setTxLoading] = useState(false);
 
@@ -488,6 +489,7 @@ export const CategoriesWallets: React.FC<{
         params.set("end_dt", periodWindow.endDt);
       }
       if (txTypeFilter !== "Semua") params.set("tx_type", txTypeFilter);
+      if (selectedCategoryFilter) params.set("category", selectedCategoryFilter);
       if (txSearch.trim()) params.set("search_memo", txSearch.trim());
       if (accountId !== undefined && accountId !== null) {
         params.set("account_id", String(accountId));
@@ -551,6 +553,7 @@ export const CategoriesWallets: React.FC<{
     customRange.start,
     customRange.end,
     txTypeFilter,
+    selectedCategoryFilter,
     preferences?.first_day_of_month,
     preferences?.first_day_of_week,
   ]);
@@ -558,6 +561,7 @@ export const CategoriesWallets: React.FC<{
   const handleSelectWallet = (w: WalletBalance) => {
     setSelectedWalletName(w.name);
     setWalletView("detail");
+    setSelectedCategoryFilter(null);
     setAdjustOpen(false);
     setTxSearch("");
     setTxTypeFilter("Semua");
@@ -1224,7 +1228,23 @@ export const CategoriesWallets: React.FC<{
         </div>
 
         {/* Search & Type Filter */}
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+        <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+          {selectedCategoryFilter && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs">
+              <span className="font-semibold text-teal-900">
+                Filter Kategori: <strong>{selectedCategoryFilter}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedCategoryFilter(null)}
+                className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+              >
+                <X className="h-3 w-3" />
+                Tampilkan Semua Kategori
+              </button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[12rem] flex-1">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
             <input
@@ -1256,6 +1276,7 @@ export const CategoriesWallets: React.FC<{
           >
             Terapkan
           </button>
+          </div>
         </div>
 
         {/* Daily Grouped Cards */}
@@ -1547,7 +1568,10 @@ export const CategoriesWallets: React.FC<{
             </div>
             <button
               type="button"
-              onClick={() => setWalletView("transactions")}
+              onClick={() => {
+                setSelectedCategoryFilter(null);
+                setWalletView("transactions");
+              }}
               className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
             >
               <span>Lihat Semua</span>
@@ -1572,9 +1596,14 @@ export const CategoriesWallets: React.FC<{
                     ? "#0284C7"
                     : catObj?.color || "#0F766E";
                 return (
-                  <div
+                  <button
                     key={row.category}
-                    className="flex items-center justify-between gap-3 px-4 py-3"
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategoryFilter(row.category);
+                      setWalletView("transactions");
+                    }}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-slate-50"
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <span
@@ -1599,20 +1628,23 @@ export const CategoriesWallets: React.FC<{
                         </div>
                       </div>
                     </div>
-                    <div
-                      className="text-sm font-extrabold"
-                      style={{
-                        color:
-                          row.total > 0
-                            ? incomeColor
-                            : row.total < 0
-                            ? expenseColor
-                            : undefined,
-                      }}
-                    >
-                      {formatIDR(row.total)}
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className="text-sm font-extrabold"
+                        style={{
+                          color:
+                            row.total > 0
+                              ? incomeColor
+                              : row.total < 0
+                              ? expenseColor
+                              : undefined,
+                        }}
+                      >
+                        {formatIDR(row.total)}
+                      </span>
+                      <ChevronRight className="h-4 w-4 text-slate-400" />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>

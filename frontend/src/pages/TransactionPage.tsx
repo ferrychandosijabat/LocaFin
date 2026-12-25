@@ -286,8 +286,8 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
         onChangeMode("detail");
       }
     };
-    window.addEventListener("mc-back", onBack);
-    return () => window.removeEventListener("mc-back", onBack);
+    window.addEventListener("mc-tx-back", onBack);
+    return () => window.removeEventListener("mc-tx-back", onBack);
   }, [creatingWallet, creatingCat, pickerView, confirmDelete, mode, onChangeMode]);
 
   // Persist create-mode draft to localStorage

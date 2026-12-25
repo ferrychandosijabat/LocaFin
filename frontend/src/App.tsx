@@ -143,9 +143,6 @@ function AppShell() {
 
   useEffect(() => {
     const onPopState = () => {
-      const ev = new CustomEvent("mc-back", { cancelable: true });
-      const notHandled = window.dispatchEvent(ev);
-      if (!notHandled) return;
       if (addMenuOpen) {
         setAddMenuOpen(false);
         return;
@@ -156,9 +153,16 @@ function AppShell() {
         return;
       }
       if (txView) {
-        setTxView(null);
+        const txEv = new CustomEvent("mc-tx-back", { cancelable: true });
+        const notHandledByTxSub = window.dispatchEvent(txEv);
+        if (notHandledByTxSub) {
+          setTxView(null);
+        }
         return;
       }
+      const ev = new CustomEvent("mc-back", { cancelable: true });
+      const notHandled = window.dispatchEvent(ev);
+      if (!notHandled) return;
       if (tab !== "dashboard") {
         setTab("dashboard");
       }
@@ -465,12 +469,11 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Hidden Quick Camera input for Mobile Bottom Navigation */}
+      {/* Hidden Quick Receipt / Gallery input for Mobile */}
       <input
         ref={quickCamRef}
         type="file"
         accept="image/*"
-        capture="environment"
         onChange={(e) => handleMobileQuickCamera(e.target.files)}
         className="hidden"
       />
@@ -798,6 +801,8 @@ function AppShell() {
         )}
         {tab === "categories" && (
           <CategoriesDashboard
+            accountId={activeAccountId}
+            preferences={preferences}
             refreshToken={txRefreshToken}
             onOpenTransaction={(tx) => setTxView({ mode: "detail", tx })}
           />
