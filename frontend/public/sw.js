@@ -1,4 +1,4 @@
-const CACHE_NAME = "locafin-v2-9-shell";
+const CACHE_NAME = "money-compass-v1-shell";
 const SHELL_URLS = [
   "/",
   "/index.html",

@@ -54,7 +54,10 @@ interface CategoryRule {
 
 const PERIOD_CHIPS = ["Semua", "Bulan Ini", "Bulan Lalu", "30 Hari Terakhir"] as const;
 
-export const CategoriesDashboard: React.FC = () => {
+export const CategoriesDashboard: React.FC<{
+  refreshToken?: number;
+  onOpenTransaction?: (tx: TransactionRow) => void;
+}> = ({ refreshToken = 0, onOpenTransaction }) => {
   const { isDark } = useTheme();
   const [reviewMode] = useReviewMode();
   const [period, setPeriod] = useState<string>("Semua");
@@ -203,8 +206,11 @@ export const CategoriesDashboard: React.FC = () => {
 
   useEffect(() => {
     loadAll(period);
+    if (selectedCatName) {
+      loadCategoryTransactions(selectedCatName, txSearch, txTypeFilter, txWalletFilter);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [period]);
+  }, [period, refreshToken]);
 
   useEffect(() => {
     if (reviewMode && editorMode === "closed") {
@@ -1135,8 +1141,12 @@ export const CategoriesDashboard: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  catTxs.map((t) => (
-                    <tr key={t.id} className="hover:bg-slate-50">
+                    catTxs.map((t) => (
+                    <tr
+                      key={t.id}
+                      onClick={() => onOpenTransaction?.(t)}
+                      className="cursor-pointer hover:bg-slate-50"
+                    >
                       <td className="whitespace-nowrap px-3 py-2 text-slate-700">
                         {t.date_display}
                       </td>
@@ -1166,7 +1176,12 @@ export const CategoriesDashboard: React.FC = () => {
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-center">
                         <button
-                          onClick={() => handleDeleteTx(t.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (window.confirm("Hapus transaksi ini?")) {
+                              handleDeleteTx(t.id);
+                            }
+                          }}
                           title="Hapus transaksi"
                           className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
                         >

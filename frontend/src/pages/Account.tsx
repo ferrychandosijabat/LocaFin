@@ -104,7 +104,7 @@ export function Account({ authState, onAuthChange, onLockNow }: AccountProps) {
         body: JSON.stringify({ current_secret: disableSecret.trim() }),
       });
       setDisableSecret("");
-      setSuccess("Kunci dinonaktifkan. LocaFin sekarang terbuka tanpa PIN.");
+      setSuccess("Kunci dinonaktifkan. Money Compass sekarang terbuka tanpa PIN.");
       await onAuthChange();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal menonaktifkan kunci.");
@@ -283,7 +283,7 @@ export function Account({ authState, onAuthChange, onLockNow }: AccountProps) {
             <span>Nonaktifkan Kunci</span>
           </div>
           <p className="text-xs text-slate-600">
-            Kembalikan LocaFin ke mode terbuka tanpa PIN atau password.
+            Kembalikan Money Compass ke mode terbuka tanpa PIN atau password.
           </p>
           <input
             type={showText ? "text" : "password"}

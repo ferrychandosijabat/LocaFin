@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { CategoryIcon } from "../components/CategoryVisuals";
+import { DailyTransactionList } from "../components/DailyTransactionList";
 import { formatMonthLabel, stepMonthKey } from "../components/MonthHeaderBar";
 import {
   WALLET_ICON_TEMPLATES,
@@ -99,20 +100,6 @@ function formatShortDayMonth(isoDate: string, locale: string): string {
     day: "2-digit",
     month: "short",
   });
-}
-
-function formatDayHeader(
-  dayKey: string,
-  locale: string
-): { dayNum: string; weekday: string; monthYear: string } {
-  const [y, m, d] = dayKey.split("-").map(Number);
-  if (!y || !m || !d) return { dayNum: dayKey, weekday: "", monthYear: "" };
-  const dt = new Date(y, m - 1, d);
-  return {
-    dayNum: String(d).padStart(2, "0"),
-    weekday: dt.toLocaleDateString(locale, { weekday: "long" }),
-    monthYear: dt.toLocaleDateString(locale, { month: "short", year: "numeric" }),
-  };
 }
 
 function formatNowDisplay(): string {
@@ -714,22 +701,13 @@ export const CategoriesWallets: React.FC<{
     return { totalIn, totalOut, net: totalIn - totalOut };
   }, [periodTxs]);
 
-  const groupedPeriodByDay = useMemo(() => {
-    const groups: { dayKey: string; items: TransactionRow[]; net: number }[] = [];
-    const indexByDay = new Map<string, number>();
-    for (const t of periodTxs) {
-      const dayKey = String(t.timestamp).slice(0, 10);
-      let idx = indexByDay.get(dayKey);
-      if (idx === undefined) {
-        idx = groups.length;
-        indexByDay.set(dayKey, idx);
-        groups.push({ dayKey, items: [], net: 0 });
-      }
-      groups[idx].items.push(t);
-      groups[idx].net += t.wallet_effect ?? t.amount;
+  const categoryStylesMap = useMemo(() => {
+    const obj: Record<string, { color: string; icon: string }> = {};
+    for (const c of catDetails) {
+      obj[c.name] = { color: c.color, icon: c.icon };
     }
-    return groups;
-  }, [periodTxs]);
+    return obj;
+  }, [catDetails]);
 
   const stepPeriod = (delta: -1 | 1) => {
     if (periodMode === "Daily") {
@@ -1285,127 +1263,17 @@ export const CategoriesWallets: React.FC<{
           <div className="rounded-xl border border-slate-200 bg-white py-10 text-center text-xs text-slate-500">
             Memuat transaksi...
           </div>
-        ) : groupedPeriodByDay.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white py-10 text-center text-xs text-slate-500 shadow-sm">
-            Belum ada transaksi pada dompet {selectedWalletObj.name} untuk periode{" "}
-            {periodWindow.label}.
-          </div>
         ) : (
-          <div className="space-y-4">
-            {groupedPeriodByDay.map((group) => {
-              const { dayNum, weekday, monthYear } = formatDayHeader(
-                group.dayKey,
-                dateLocale
-              );
-              return (
-                <section
-                  key={group.dayKey}
-                  className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm"
-                >
-                  <div className="flex items-center justify-between border-b border-slate-200 bg-slate-100 px-4 py-3">
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-2xl font-black leading-none tracking-tight text-white shadow-sm">
-                        {dayNum}
-                      </span>
-                      <div className="leading-tight">
-                        <div className="text-sm font-extrabold text-slate-900">
-                          {weekday}
-                        </div>
-                        <div className="text-xs font-semibold text-slate-600">
-                          {monthYear}
-                        </div>
-                      </div>
-                    </div>
-                    <div
-                      className="text-sm font-extrabold"
-                      style={{
-                        color:
-                          group.net > 0
-                            ? incomeColor
-                            : group.net < 0
-                            ? expenseColor
-                            : undefined,
-                      }}
-                    >
-                      {formatIDR(group.net)}
-                    </div>
-                  </div>
-
-                  <div className="divide-y divide-slate-100">
-                    {group.items.map((t) => {
-                      const displayAmt = t.wallet_effect ?? t.amount;
-                      const catObj = catStyleMap.get(t.category);
-                      const iconBg =
-                        t.type === "Transfer"
-                          ? "#0284C7"
-                          : catObj?.color || "#0F766E";
-                      const primaryBase = t.memo?.trim()
-                        ? t.memo.trim()
-                        : t.category;
-                      const primaryTitle = t.subcategory
-                        ? `${primaryBase} · ${t.subcategory}`
-                        : primaryBase;
-                      const timePart = t.date_display.includes(",")
-                        ? t.date_display.split(",").slice(1).join(",").trim()
-                        : t.date_display;
-                      const amtColor =
-                        displayAmt < 0 ? expenseColor : incomeColor;
-                      return (
-                        <div
-                          key={t.id}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => onOpenTransaction?.(t)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              onOpenTransaction?.(t);
-                            }
-                          }}
-                          className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition hover:bg-slate-50"
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-3">
-                            <span
-                              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white"
-                              style={{ backgroundColor: iconBg }}
-                            >
-                              {t.type === "Transfer" ? (
-                                <ArrowLeftRight className="h-4 w-4" />
-                              ) : (
-                                <CategoryIcon
-                                  icon={catObj?.icon || "tag"}
-                                  className="h-4 w-4"
-                                />
-                              )}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-sm font-bold text-slate-900">
-                                {primaryTitle}
-                              </div>
-                              <div className="truncate text-xs text-slate-500">
-                                {t.wallet_direction || t.type} · {t.wallet_raw}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="shrink-0 text-right">
-                            <div
-                              className="text-sm font-bold"
-                              style={{ color: amtColor }}
-                            >
-                              {formatIDR(displayAmt)}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              {timePart}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
+          <DailyTransactionList
+            transactions={periodTxs}
+            categoryStyles={categoryStylesMap}
+            walletScope={selectedWalletObj.name}
+            dateLocale={dateLocale}
+            incomeColor={incomeColor}
+            expenseColor={expenseColor}
+            emptyMessage={`Belum ada transaksi pada dompet ${selectedWalletObj.name} untuk periode ${periodWindow.label}.`}
+            onOpenTransaction={onOpenTransaction}
+          />
         )}
 
         {/* Custom Date Range Modal */}

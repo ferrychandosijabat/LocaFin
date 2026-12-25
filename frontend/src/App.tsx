@@ -796,7 +796,12 @@ function AppShell() {
             onOpenTransaction={(tx) => setTxView({ mode: "detail", tx })}
           />
         )}
-        {tab === "categories" && <CategoriesDashboard />}
+        {tab === "categories" && (
+          <CategoriesDashboard
+            refreshToken={txRefreshToken}
+            onOpenTransaction={(tx) => setTxView({ mode: "detail", tx })}
+          />
+        )}
         {tab === "insights" && <InsightsHub />}
         {tab === "import" && <StagingImport />}
         {tab === "export" && <ExportBackup />}

@@ -1,11 +1,11 @@
 ---
 name: locafin-dev
-description: Development, debugging, testing, and Vercel+Turso deployment guide for the LocaFin personal money manager repository. Use when modifying backend FastAPI routes, SQLite migrations, CSV/PDF/OCR parsers, React/Vite PWA frontend, or deploying to Vercel.
+description: Development, debugging, testing, and Vercel+Turso deployment guide for the Money Compass personal money manager repository. Use when modifying backend FastAPI routes, SQLite migrations, CSV/PDF/OCR parsers, React/Vite PWA frontend, or deploying to Vercel.
 ---
 
-# LocaFin Engineering Skill
+# Money Compass Engineering Skill
 
-Panduan teknis untuk AI coding agent yang memelihara atau mengembangkan repositori **LocaFin** (`ferrychandosijabat/LocaFin`).
+Panduan teknis untuk AI coding agent yang memelihara atau mengembangkan repositori **Money Compass** (`ferrychandosijabat/LocaFin`).
 
 ## Golden Rules (Wajib Dipatuhi)
 
@@ -30,9 +30,11 @@ Panduan teknis untuk AI coding agent yang memelihara atau mengembangkan reposito
 - **Parsers:** `app/parsers/{csv_handler,ocr_engine,pdf_parser,bca_statement_parser,seabank_statement_parser,bni_statement_parser,receipt_regex}.py`
 - **Database & Sync:** `app/database.py` (WAL, `busy_timeout=5000`, `user_version=4`, pre-migration `.db` backup, `accounts`, `goals`, `subcategories`, `app_settings`) & `app/cloud_sync.py` (Turso HRANA v2 `/v2/pipeline` dengan `_HYDRATING` guard + `_ensure_remote_turso_schema()` auto `ALTER TABLE`)
 - **Frontend PWA:** `frontend/src/` (React 18 + Vite 6 + Tailwind + Recharts + `lucide-react`)
-  - Branding: **`LocaFin`** (tanpa suffix versi, tanpa badge `LAN/Tailscale` atau `SQLite WAL · Zero Cloud Fee` saat online).
-  - Lock screen: hanya brand `LocaFin`, theme toggle, pesan singkat, input password, dan tombol `Masuk`.
-  - Mobile header: 1 baris bersih (`[LF] LocaFin` + theme + logout); `Cepat` ada di tombol ⚡ melayang dan `Mode Review` ada di menu `Lainnya`.
+  - Branding & Icon: **`Money Compass`** dengan ikon kompas emas/teal dari `App Icon.png` (`/icons/icon-192.png`, `/icons/icon-512.png`, `/icons/apple-touch-icon.png`, `theme_color: #11615F`).
+  - Lock screen: hanya brand `Money Compass`, ikon, theme toggle, pesan singkat, input password/PIN, dan tombol `Masuk`.
+  - Navigasi & Back HP: `navigateTab` di `App.tsx` menutup `txView`/overlay; `popstate` + event `mc-back` membuat tombol Back/gesture HP mundur ke halaman sebelumnya tanpa keluar aplikasi. Tombol `+` di bottom nav membuka pilihan **Tambah Cepat** (`QuickEntrySheet`) dan **Tambah Manual** (`TransactionPage`).
+  - Shared Transaction UI: `DailyTransactionList.tsx` dipakai bersama di `Dashboard.tsx` & `CategoriesWallets.tsx`; klik transaksi di Dashboard, Calendar, Wallet, maupun Kategori selalu membuka `TransactionPage.tsx` (`detail`, `edit`, `duplicate`, `create` dengan 2 picker Tanggal & Waktu serta sub-halaman `Select wallet` / `Select Category` yang mendukung `+ Tambah` langsung).
+  - Wallet & Category Pages: tambah/edit dompet & kategori membuka halaman penuh (bukan inline); klik dompet membuka halaman detail dengan switcher, **Adjust Balance**, statistik Masuk/Keluar/Transfer, ringkasan kategori, dan **Lihat Semua**; kategori mendukung CRUD subkategori.
   - Drafts: `useFormDraft.ts` (scoped `localStorage`) + konfirmasi buang perubahan saat batal.
   - Offline: `offlineQueue.ts` + `frontend/public/sw.js` (network-first HTML, stale-while-revalidate aset statis, bypass `/api/*`).
 
@@ -61,7 +63,7 @@ Sebelum commit perubahan:
    ```powershell
    .\.venv\Scripts\python.exe -m pytest -q
    ```
-   (Target: semua test lulus — saat ini **52 passed**.)
+   (Target: semua test lulus — saat ini **61 passed**.)
 2. **Frontend (jika mengubah `frontend/`):**
    ```powershell
    Push-Location frontend; npm run build; Pop-Location
@@ -72,4 +74,4 @@ Sebelum commit perubahan:
    git status -s
    ```
    Pastikan tidak ada `.env`, `.db`, `.csv`, `.pdf`, atau `data/` yang ikut ter-stage.
-4. **Deploy:** Commit di branch `main` lalu push (`git push`); Vercel otomatis build & deploy ke `https://locafin-pink.vercel.app`. Verifikasi `/api/auth/status` (`200`), `/api/health` (`200`, `last_error: null`), `/manifest.json` (`200`), dan `/assets/*.js` (`200`).
+4. **Deploy:** Commit di branch `main` lalu push (`git push`); Vercel otomatis build & deploy ke `https://money-compass.vercel.app`. Verifikasi `/api/auth/status` (`200`), `/api/health` (`200`, `last_error: null`), `/manifest.json` (`200`), dan `/assets/*.js` (`200`).

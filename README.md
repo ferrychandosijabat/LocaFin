@@ -1,8 +1,8 @@
-# LocaFin
+# Money Compass
 
 Aplikasi pencatat dan pengelola keuangan pribadi **mobile-first** yang mendukung mode **local-first / offline-first** sekaligus **cloud deploy gratis** via **Vercel + Turso (libSQL)**.
 
-- **Live App:** https://locafin-pink.vercel.app
+- **Live App:** https://money-compass.vercel.app
 - **Repository:** https://github.com/ferrychandosijabat/LocaFin
 - **Auto-Deploy:** Aktif — setiap `git push` ke branch `main` otomatis membangun & memperbarui Vercel.
 
@@ -10,7 +10,7 @@ Aplikasi pencatat dan pengelola keuangan pribadi **mobile-first** yang mendukung
 
 ## Ringkasan Arsitektur
 
-LocaFin berjalan dalam dua mode fleksibel dengan basis kode yang sama:
+Money Compass berjalan dalam dua mode fleksibel dengan basis kode yang sama:
 
 | Mode | Stack | Database | Cocok Untuk |
 | :--- | :--- | :--- | :--- |
@@ -21,18 +21,20 @@ LocaFin berjalan dalam dua mode fleksibel dengan basis kode yang sama:
 
 ## Fitur Utama
 
-### 1. Dashboard & Quick-Entry Mobile
-- Ringkasan **Total Pemasukan**, **Total Pengeluaran**, **Net Cashflow**, dan **Total Saldo Gabungan** (menyertakan `initial_balance` setiap dompet).
+### 1. Dashboard, Quick-Entry & Halaman Transaksi
+- Ringkasan **Overview** (`Income`, `Expense`, `Total`, `Carry over`, dan `Total Saldo Gabungan` yang menyertakan `initial_balance` setiap dompet).
 - Memisahkan arus kas riil (`Income`/`Expense`) dari perpindahan antar dompet (`Transfer`) agar metrik tidak terdistorsi.
-- Filter cepat **Periode** (`Bulan Ini`, `Bulan Lalu`, `30 Hari Terakhir`, `Semua`) dan **Dompet** (scroll horizontal rapi di mobile).
-- **Quick-Entry Sheet (`Cepat` / tombol ⚡)** dengan chip nominal (`15rb`, `25rb`, `50rb`, `100rb`) dan parser teks natural (contoh: `"kopi 24rb gopay"`).
-- **Catat Manual** mendukung mode `Expense`, `Income`, dan `Transfer` (`Sumber -> Tujuan`) dengan memori dompet terakhir yang dipakai.
+- **Filter Periode Fleksibel**: stepper periode (`< >`) + 1 tombol pemilih mode (`Daily`, `Weekly`, `Monthly`, `Quarterly`, `Yearly`, `All`, dan `Custom` Start–End date).
+- **Daftar Transaksi Harian Bersama (`DailyTransactionList`)**: dikelompokkan per tanggal dengan badge tanggal menonjol dan latar header kontras; dipakai konsisten di Dashboard dan Wallet.
+- **Menu Tombol `+` di Navigation Bar**: klik `+` menampilkan pilihan **Tambah Cepat** (`QuickEntrySheet` 1 tangan dengan chip nominal `15rb`, `25rb`, `50rb`, `100rb` & parser natural seperti `"kopi 24rb gopay"`) dan **Tambah Manual** (`TransactionPage`).
+- **Halaman Detail, Tambah, Edit & Duplikat Transaksi (`TransactionPage`)**: klik transaksi dari Dashboard, Calendar, Wallet, maupun Kategori selalu membuka halaman detail transaksi dengan tombol **Duplikat**, **Edit**, **Hapus** (konfirmasi), dan **Kembali**. Form memakai 2 picker terpisah (**Tanggal** & **Waktu**) serta layar pemilih khusus **Select wallet** dan **Select Category** (tab `INCOME`/`EXPENSE`, pencarian, subkategori, serta tombol **+ Tambah** dompet/kategori/subkategori langsung).
+- **Navigasi & Back Button HP**: tombol/gesture Back di HP mundur ke halaman/view sebelumnya (bukan keluar aplikasi), dan klik tab `Transaction` selalu kembali ke Dashboard.
 - **Offline Queue** otomatis menyimpan mutasi saat jaringan terputus dan mengirim ulang dengan `Idempotency-Key` saat koneksi kembali.
-- **Mode Gelap / Terang** (default terang) dengan navigasi stabil dan **Mode Review** (tampilkan semua form secara terbuka).
+- **Mode Gelap / Terang** (default terang), **Multi-Akun**, dan **Mode Review**.
 
 ### 2. Dompet & Kategori Kustom
-- Dashboard per **Dompet** (`BCA`, `SeaBank`, `GoPay`, `Cash`, dll.) dengan saldo aktual, statistik masuk/keluar, dan klik untuk melihat seluruh transaksi dompet tersebut.
-- Dashboard per **Kategori** lengkap dengan proporsi pengeluaran, jumlah transaksi, dan jumlah aturan auto-categorization.
+- **Dashboard Dompet (`CategoriesWallets`)**: tambah/edit dompet membuka halaman baru penuh. Klik kartu dompet membuka halaman **Detail Dompet** berisi ikon, dropdown ganti dompet, tombol **Adjust Balance** (otomatis mencatat transaksi `Adjustment` sebesar selisih), jumlah transaksi (`Masuk`, `Keluar`, `Transfer`), ringkasan kategori, dan tombol **Lihat Semua** (tampilan ala Dashboard khusus untuk dompet tersebut).
+- **Dashboard Kategori (`CategoriesDashboard`)**: tambah/edit kategori membuka halaman baru penuh lengkap dengan pengelolaan **subkategori** (mis. `Makan` → `Jajan`, `Online Food`, `Lauk Pauk`), proporsi pengeluaran, aturan auto-categorization, dan daftar transaksi yang dapat diklik ke detailnya.
 - Kustomisasi **warna** (palet 28 warna + input kode Hex `#RRGGBB` / `#RGB`) dan **ikon** (12 ikon dompet, 58 ikon kategori).
 
 ### 3. Anggaran Bulanan (`Budgets`)
@@ -94,7 +96,7 @@ Header wajib: `Date,Type,Category,Amount,Currency,Memo,Wallet`
 - **Parsing & OCR:** `pdfplumber`, `pypdf`, `rapidfuzz`, `pandas`, `openpyxl`, `Pillow`, `opencv-python-headless`, `rapidocr-onnxruntime`
 - **Frontend:** React 18, TypeScript, Vite 6, Tailwind CSS, Recharts, `lucide-react`
 - **PWA:** `manifest.json` (`display: standalone`), Service Worker (`sw.js` — network-first untuk HTML, stale-while-revalidate untuk aset statis, tanpa cache `/api/*`)
-- **Testing:** `pytest` (**52 automated tests**)
+- **Testing:** `pytest` (**61 automated tests**)
 
 ---
 
@@ -142,11 +144,11 @@ Header wajib: `Date,Type,Category,Amount,Currency,Memo,Wallet`
 │   │   ├── sw.js                 # Service Worker (auto-update & offline shell)
 │   │   └── icons/
 │   └── src/
-│       ├── App.tsx               # Shell, auth lock, nav desktop & bottom nav mobile
-│       ├── components/           # QuickEntrySheet, ColorPalette, IconPicker, dll.
+│       ├── App.tsx               # Shell, auth lock, history back, nav desktop & bottom nav mobile
+│       ├── components/           # DailyTransactionList, QuickEntrySheet, ColorPalette, Visuals
 │       ├── lib/                  # api.ts, offlineQueue.ts, useFormDraft.ts, theme.tsx
-│       └── pages/                # Dashboard, Budgets, Bills, Debts, Wallets, Categories, Insights, Staging, Export
-├── tests/                        # 52 unit & integration tests (pytest)
+│       └── pages/                # Dashboard, TransactionPage, Calendar, Statistic, Wallets, Categories, Budgets, Goals, Bills, Debts, Settings, Staging, Export
+├── tests/                        # 61 unit & integration tests (pytest)
 ├── vercel.json                   # Konfigurasi build & routing Vercel
 ├── requirements.txt              # Dependensi lengkap (lokal & Vercel)
 ├── requirements-vercel.txt       # Daftar dependensi ramping (tanpa Streamlit/Plotly/pytest)
@@ -179,7 +181,7 @@ Semua endpoint di bawah `/api/*` dilindungi autentikasi bila `LOKAFIN_AUTH_TOKEN
 
 ---
 
-## Pembaruan LocaFin v2.2 (Multi-Account, Goals, Calendar & Statistic)
+## Pembaruan Money Compass (Multi-Account, Goals, Calendar & Statistic)
 - **Skema SQLite `user_version = 4`** (migrasi inkremental + auto backup `.db` + auto `ALTER TABLE` pada Turso Cloud):
   - `accounts` (default `Ferry`, dukungan CRUD & reorder multi-akun).
   - `goals` (`ONGOING` / `ACHIEVED`, target nominal, tanggal, warna, progress lingkaran & auto-achieved).
@@ -256,7 +258,7 @@ docker compose up --build -d
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
-Semua **52 pengujian** mencakup:
+Semua **61 pengujian** mencakup:
 - Round-trip CSV (`CSV_2026_12_18_09_00_15.csv`, 90 baris: 64 `Expense`, 22 `Income`, 4 `Transfer`)
 - Kategorisasi & deduplikasi (`SHA-256` + `rapidfuzz`)
 - Transfer antar dompet, self-transfer guard, dan presisi `Decimal`

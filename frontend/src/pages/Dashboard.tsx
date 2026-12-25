@@ -1,16 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeftRight,
   BellRing,
   CalendarRange,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Search,
-  Trash2,
   X,
 } from "lucide-react";
-import { CategoryIcon } from "../components/CategoryVisuals";
+import { DailyTransactionList } from "../components/DailyTransactionList";
 import { formatMonthLabel, stepMonthKey } from "../components/MonthHeaderBar";
 import {
   apiFetch,
@@ -232,22 +230,6 @@ interface Props {
   onChangeMonth?: (next: string) => void;
   onOpenTransaction?: (tx: TransactionRow) => void;
   refreshToken?: number;
-}
-
-function formatDayHeader(dayKey: string, locale: string): {
-  dayNum: string;
-  weekday: string;
-  monthYear: string;
-} {
-  const dt = new Date(`${dayKey}T00:00:00`);
-  if (Number.isNaN(dt.getTime())) {
-    return { dayNum: dayKey, weekday: "", monthYear: "" };
-  }
-  return {
-    dayNum: String(dt.getDate()).padStart(2, "0"),
-    weekday: dt.toLocaleDateString(locale, { weekday: "long" }),
-    monthYear: dt.toLocaleDateString(locale, { month: "short", year: "numeric" }),
-  };
 }
 
 export const Dashboard: React.FC<Props> = ({
@@ -477,30 +459,6 @@ export const Dashboard: React.FC<Props> = ({
   };
 
   const displayedTransactions = transactions;
-
-  const groupedByDay = useMemo(() => {
-    const groups: { dayKey: string; items: TransactionRow[]; net: number }[] = [];
-    const indexByDay = new Map<string, number>();
-
-    for (const t of displayedTransactions) {
-      const dayKey = String(t.timestamp).slice(0, 10);
-      let idx = indexByDay.get(dayKey);
-      if (idx === undefined) {
-        idx = groups.length;
-        indexByDay.set(dayKey, idx);
-        groups.push({ dayKey, items: [], net: 0 });
-      }
-      groups[idx].items.push(t);
-      if (wallet !== "Semua" && t.wallet_effect !== undefined) {
-        groups[idx].net += t.wallet_effect;
-      } else if (t.type === "Income") {
-        groups[idx].net += Math.abs(t.amount);
-      } else if (t.type === "Expense") {
-        groups[idx].net -= Math.abs(t.amount);
-      }
-    }
-    return groups;
-  }, [displayedTransactions, wallet]);
 
   const incomeColor = preferences?.income_color || "#059669";
   const expenseColor = preferences?.expense_color || "#DC2626";
@@ -823,162 +781,17 @@ export const Dashboard: React.FC<Props> = ({
           </div>
         </div>
 
-        {groupedByDay.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white py-10 text-center text-xs text-slate-500 shadow-sm">
-            Belum ada transaksi pada periode {periodWindow.label}.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {groupedByDay.map((group) => {
-              const { dayNum, weekday, monthYear } = formatDayHeader(
-                group.dayKey,
-                dateLocale
-              );
-              return (
-                <section
-                  key={group.dayKey}
-                  className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm"
-                >
-                  {/* Day Header */}
-                  <div className="flex items-center justify-between border-b border-slate-200 bg-slate-100 px-4 py-3">
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-2xl font-black leading-none tracking-tight text-white shadow-sm">
-                        {dayNum}
-                      </span>
-                      <div className="leading-tight">
-                        <div className="text-sm font-extrabold text-slate-900">
-                          {weekday}
-                        </div>
-                        <div className="text-xs font-semibold text-slate-600">
-                          {monthYear}
-                        </div>
-                      </div>
-                    </div>
-                    <div
-                      className="text-sm font-extrabold"
-                      style={{
-                        color:
-                          group.net > 0
-                            ? incomeColor
-                            : group.net < 0
-                            ? expenseColor
-                            : undefined,
-                      }}
-                    >
-                      {formatIDR(group.net)}
-                    </div>
-                  </div>
-
-                  {/* Transactions inside this Day Card */}
-                  <div className="divide-y divide-slate-100">
-                    {group.items.map((t) => {
-                      const displayAmt =
-                        wallet !== "Semua" && t.wallet_effect !== undefined
-                          ? t.wallet_effect
-                          : t.amount;
-                      const isTransferAll =
-                        t.type === "Transfer" && wallet === "Semua";
-                      const catStyle = data?.category_styles?.[t.category];
-                      const iconBg = isTransferAll
-                        ? "#0284C7"
-                        : catStyle?.color || "#0F766E";
-                      const primaryBase = t.memo?.trim()
-                        ? t.memo.trim()
-                        : t.category;
-                      const primaryTitle = t.subcategory
-                        ? `${primaryBase} · ${t.subcategory}`
-                        : primaryBase;
-                      const showCatInSub =
-                        Boolean(t.memo?.trim()) &&
-                        t.memo.trim().toLowerCase() !==
-                          t.category.toLowerCase() &&
-                        t.type !== "Transfer";
-                      const subtitle = showCatInSub
-                        ? `${t.wallet_raw} · ${t.category}`
-                        : t.wallet_raw;
-                      const timePart = t.date_display.includes(",")
-                        ? t.date_display.split(",").slice(1).join(",").trim()
-                        : t.date_display;
-                      const amtColor = isTransferAll
-                        ? "#0284C7"
-                        : displayAmt < 0
-                        ? expenseColor
-                        : incomeColor;
-                      const amtText = isTransferAll
-                        ? formatIDR(Math.abs(t.amount))
-                        : formatIDR(displayAmt);
-
-                      return (
-                        <div
-                          key={t.id}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => onOpenTransaction?.(t)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              onOpenTransaction?.(t);
-                            }
-                          }}
-                          className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition hover:bg-slate-50"
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-3">
-                            <span
-                              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white"
-                              style={{ backgroundColor: iconBg }}
-                            >
-                              {t.type === "Transfer" ? (
-                                <ArrowLeftRight className="h-4 w-4" />
-                              ) : (
-                                <CategoryIcon
-                                  icon={catStyle?.icon || "tag"}
-                                  className="h-4 w-4"
-                                />
-                              )}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-sm font-semibold text-slate-900">
-                                {primaryTitle}
-                              </div>
-                              <div className="truncate text-xs text-slate-500">
-                                {subtitle}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-2">
-                            <div className="text-right leading-tight">
-                              <div
-                                className="text-sm font-bold"
-                                style={{ color: amtColor }}
-                              >
-                                {amtText}
-                              </div>
-                              <div className="mt-0.5 text-[11px] text-slate-400">
-                                {timePart}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (window.confirm("Hapus transaksi ini?")) handleDeleteTx(t.id);
-                              }}
-                              title="Hapus transaksi"
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-        )}
+        <DailyTransactionList
+          transactions={displayedTransactions}
+          categoryStyles={data?.category_styles}
+          walletScope={wallet}
+          dateLocale={dateLocale}
+          incomeColor={incomeColor}
+          expenseColor={expenseColor}
+          emptyMessage={`Belum ada transaksi pada periode ${periodWindow.label}.`}
+          onOpenTransaction={onOpenTransaction}
+          onDeleteTransaction={handleDeleteTx}
+        />
       </div>
 
       {/* Custom Date Range Popup Modal */}
