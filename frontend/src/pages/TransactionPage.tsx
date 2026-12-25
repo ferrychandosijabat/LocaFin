@@ -2,22 +2,25 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
+  Check,
+  ChevronRight,
   Copy,
   Pencil,
+  Search,
   Trash2,
+  X,
 } from "lucide-react";
 import { CategoryIcon } from "../components/CategoryVisuals";
+import { WalletIcon } from "../components/WalletVisuals";
 import {
   apiFetch,
   CategoryDetail,
   fetchCategories,
   fetchCategoryDetails,
-  fetchSubcategories,
   fetchWallets,
   formatIDR,
   postTransactionIdempotent,
   Preferences,
-  SubcategoryItem,
   TransactionRow,
   WalletBalance,
 } from "../lib/api";
@@ -135,8 +138,14 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
 
   const [catDetails, setCatDetails] = useState<CategoryDetail[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
-  const [subcategories, setSubcategories] = useState<SubcategoryItem[]>([]);
   const [wallets, setWallets] = useState<WalletBalance[]>([]);
+
+  const [pickerView, setPickerView] = useState<
+    null | "wallet-src" | "wallet-dst" | "category"
+  >(null);
+  const [catTab, setCatTab] = useState<"INCOME" | "EXPENSE">("EXPENSE");
+  const [catSearchOpen, setCatSearchOpen] = useState(false);
+  const [catSearch, setCatSearch] = useState("");
 
   const initialSrc = tx ? tx.source_wallet || tx.wallet_raw : getLastWallet("BCA");
   const initialDst = tx ? tx.target_wallet || "" : getLastTransferTarget("SeaBank");
@@ -203,6 +212,7 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
     }
     setErr(null);
     setConfirmDelete(false);
+    setPickerView(null);
   }, [tx, mode]);
 
   // Persist create-mode draft to localStorage
@@ -251,16 +261,6 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
       .catch(() => {});
   }, [accountId]);
 
-  useEffect(() => {
-    if (mode === "detail" || type === "Transfer" || !category) {
-      setSubcategories([]);
-      return;
-    }
-    fetchSubcategories(category)
-      .then(setSubcategories)
-      .catch(() => setSubcategories([]));
-  }, [mode, type, category]);
-
   const catStyle = tx ? catDetails.find((c) => c.name === tx.category) : undefined;
   const isTransfer = tx ? tx.type === "Transfer" : type === "Transfer";
   const iconBg = isTransfer ? "#0284C7" : catStyle?.color || "#0F766E";
@@ -275,21 +275,77 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
       : formatIDR(tx.type === "Expense" ? -Math.abs(tx.amount) : Math.abs(tx.amount))
     : formatIDR(0);
 
-  const walletOptions = useMemo(() => {
-    const names = wallets.filter((w) => !w.is_archived).map((w) => w.name);
-    for (const n of [initialSrc, initialDst]) {
-      if (n && !names.includes(n)) names.push(n);
-    }
-    return names;
-  }, [wallets, initialSrc, initialDst]);
+  const activeWallets = useMemo(
+    () => wallets.filter((w) => !w.is_archived),
+    [wallets]
+  );
 
-  const categoryOptions = useMemo(() => {
-    const list = categories.length > 0 ? [...categories] : ["Others"];
-    if (tx?.category && tx.category !== "Transfer" && !list.includes(tx.category)) {
-      list.push(tx.category);
+  const includedWallets = useMemo(
+    () => activeWallets.filter((w) => !w.exclude_from_balance),
+    [activeWallets]
+  );
+
+  const excludedWallets = useMemo(
+    () => activeWallets.filter((w) => Boolean(w.exclude_from_balance)),
+    [activeWallets]
+  );
+
+  const mergedCategories = useMemo<CategoryDetail[]>(() => {
+    const byName = new Map<string, CategoryDetail>();
+    for (const c of catDetails) {
+      byName.set(c.name, c);
     }
-    return list;
-  }, [categories, tx?.category]);
+    for (const name of categories) {
+      if (name !== "Transfer" && !byName.has(name)) {
+        byName.set(name, {
+          name,
+          color: "#0F766E",
+          icon: "tag",
+          type: "EXPENSE",
+          subcategories: [],
+          tx_count: 0,
+          expense_count: 0,
+          income_count: 0,
+          total_expense: 0,
+          total_income: 0,
+          net_amount: 0,
+          expense_share_pct: 0,
+          rule_count: 0,
+          is_deletable: false,
+        });
+      }
+    }
+    return Array.from(byName.values());
+  }, [catDetails, categories]);
+
+  const filteredCategories = useMemo(() => {
+    const q = catSearch.trim().toLowerCase();
+    return mergedCategories
+      .filter((c) => {
+        if (c.name === "Transfer") return false;
+        const cType = c.type || "EXPENSE";
+        if (!q && cType !== catTab) return false;
+        if (!q) return true;
+        if (c.name.toLowerCase().includes(q)) return true;
+        return (c.subcategories || []).some((s) =>
+          s.name.toLowerCase().includes(q)
+        );
+      })
+      .map((c) => {
+        if (!q) return c;
+        const catMatches = c.name.toLowerCase().includes(q);
+        const subs = catMatches
+          ? c.subcategories || []
+          : (c.subcategories || []).filter((s) =>
+              s.name.toLowerCase().includes(q)
+            );
+        return { ...c, subcategories: subs };
+      });
+  }, [mergedCategories, catTab, catSearch]);
+
+  const srcWalletObj = activeWallets.find((w) => w.name === srcWallet);
+  const dstWalletObj = activeWallets.find((w) => w.name === dstWallet);
+  const selectedCatObj = mergedCategories.find((c) => c.name === category);
 
   const buildPayload = (): Record<string, unknown> | null => {
     const amt = parseFloat(amount);
@@ -517,6 +573,262 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
     );
   }
 
+  /* ------------------------ Sub-menu: Select Wallet ------------------------ */
+  if (pickerView === "wallet-src" || pickerView === "wallet-dst") {
+    const selectedName = pickerView === "wallet-src" ? srcWallet : dstWallet;
+    const handleSelectWallet = (name: string) => {
+      if (pickerView === "wallet-src") {
+        setSrcWallet(name);
+      } else {
+        setDstWallet(name);
+      }
+      setPickerView(null);
+    };
+
+    const renderWalletRow = (w: WalletBalance) => {
+      const checked = selectedName === w.name;
+      return (
+        <button
+          key={w.id || w.name}
+          type="button"
+          onClick={() => handleSelectWallet(w.name)}
+          className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-slate-50"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
+              style={{ backgroundColor: w.color || "#0F766E" }}
+            >
+              <WalletIcon icon={w.icon || "wallet"} className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-bold text-slate-900">
+                {w.name}
+              </div>
+              <div className="text-xs font-medium text-slate-500">
+                {formatIDR(w.balance)}
+              </div>
+            </div>
+          </div>
+          <span
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
+              checked
+                ? "border-teal-600 bg-teal-600 text-white"
+                : "border-slate-300 bg-transparent"
+            }`}
+          >
+            {checked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+          </span>
+        </button>
+      );
+    };
+
+    return (
+      <div className="mx-auto max-w-xl space-y-3">
+        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setPickerView(null)}
+              aria-label="Kembali"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            <h2 className="text-base font-bold text-slate-900">
+              {pickerView === "wallet-dst" ? "Pilih Dompet Tujuan" : "Select wallet"}
+            </h2>
+          </div>
+        </div>
+
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+          {includedWallets.length > 0 && (
+            <div className="space-y-1">
+              <div className="px-2 pb-1 text-xs font-semibold text-slate-500">
+                Included in total
+              </div>
+              {includedWallets.map(renderWalletRow)}
+            </div>
+          )}
+
+          {excludedWallets.length > 0 && (
+            <div className="space-y-1 border-t border-slate-100 pt-3">
+              <div className="px-2 pb-1 text-xs font-semibold text-slate-500">
+                Excluded from total
+              </div>
+              {excludedWallets.map(renderWalletRow)}
+            </div>
+          )}
+
+          {activeWallets.length === 0 && (
+            <div className="py-8 text-center text-xs text-slate-500">
+              Belum ada dompet aktif.
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  /* ------------------------ Sub-menu: Select Category ------------------------ */
+  if (pickerView === "category") {
+    return (
+      <div className="mx-auto max-w-xl space-y-3">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex items-center justify-between px-3 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPickerView(null)}
+                aria-label="Kembali"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+              <h2 className="text-base font-bold text-slate-900">Select Category</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCatSearchOpen((v) => {
+                  if (v) setCatSearch("");
+                  return !v;
+                });
+              }}
+              aria-label="Cari kategori"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
+            >
+              {catSearchOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
+            </button>
+          </div>
+
+          {catSearchOpen && (
+            <div className="border-t border-slate-100 px-3 py-2">
+              <input
+                type="text"
+                autoFocus
+                value={catSearch}
+                onChange={(e) => setCatSearch(e.target.value)}
+                placeholder="Cari kategori atau subkategori..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 border-t border-slate-100 text-xs font-bold">
+            {(["INCOME", "EXPENSE"] as const).map((t) => {
+              const active = catTab === t;
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setCatTab(t)}
+                  className={`border-b-2 py-2.5 text-center tracking-wide transition ${
+                    active
+                      ? "border-teal-700 text-slate-900"
+                      : "border-transparent text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  {t}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm">
+          {filteredCategories.map((c) => {
+            const catSelected = category === c.name && !subcategory;
+            const subs = c.subcategories || [];
+            const catColor = c.color || "#0F766E";
+            return (
+              <div key={c.name} className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategory(c.name);
+                    setSubcategory("");
+                    setPickerView(null);
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-slate-50"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
+                      style={{ backgroundColor: catColor }}
+                    >
+                      <CategoryIcon icon={c.icon || "tag"} className="h-5 w-5" />
+                    </span>
+                    <span className="truncate text-sm font-bold text-slate-900">
+                      {c.name}
+                    </span>
+                  </div>
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
+                      catSelected
+                        ? "border-teal-600 bg-teal-600 text-white"
+                        : "border-slate-300 bg-transparent"
+                    }`}
+                  >
+                    {catSelected && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                  </span>
+                </button>
+
+                {subs.length > 0 && (
+                  <div className="ml-7 border-l border-dashed border-slate-300 pl-4">
+                    {subs.map((sub) => {
+                      const subSelected =
+                        category === c.name && subcategory === sub.name;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => {
+                            setCategory(c.name);
+                            setSubcategory(sub.name);
+                            setPickerView(null);
+                          }}
+                          className="flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-slate-50"
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: catColor }}
+                            />
+                            <span className="truncate text-sm font-medium text-slate-800">
+                              {sub.name}
+                            </span>
+                          </div>
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
+                              subSelected
+                                ? "border-teal-600 bg-teal-600 text-white"
+                                : "border-slate-300 bg-transparent"
+                            }`}
+                          >
+                            {subSelected && (
+                              <Check className="h-3.5 w-3.5 stroke-[3]" />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {filteredCategories.length === 0 && (
+            <div className="py-8 text-center text-xs text-slate-500">
+              Tidak ada kategori yang cocok.
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   /* ------------------------ Create / Edit / Duplicate form ------------------------ */
   const isEdit = mode === "edit";
   const isCreate = mode === "create";
@@ -626,79 +938,89 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
             <label className="mb-1 block text-xs font-semibold text-slate-700">
               {type === "Transfer" ? "Dari Dompet" : "Dompet"}
             </label>
-            <select
-              value={srcWallet}
-              onChange={(e) => setSrcWallet(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            <button
+              type="button"
+              onClick={() => setPickerView("wallet-src")}
+              className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm transition hover:bg-slate-50"
             >
-              {walletOptions.map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
+                  style={{ backgroundColor: srcWalletObj?.color || "#0F766E" }}
+                >
+                  <WalletIcon
+                    icon={srcWalletObj?.icon || "wallet"}
+                    className="h-3.5 w-3.5"
+                  />
+                </span>
+                <span className="truncate font-semibold text-slate-900">
+                  {srcWallet || "Pilih dompet"}
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            </button>
           </div>
           {type === "Transfer" && (
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
                 Ke Dompet
               </label>
-              <select
-                value={dstWallet}
-                onChange={(e) => setDstWallet(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              <button
+                type="button"
+                onClick={() => setPickerView("wallet-dst")}
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm transition hover:bg-slate-50"
               >
-                <option value="">Pilih dompet tujuan</option>
-                {walletOptions.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
+                    style={{ backgroundColor: dstWalletObj?.color || "#0284C7" }}
+                  >
+                    <WalletIcon
+                      icon={dstWalletObj?.icon || "wallet"}
+                      className="h-3.5 w-3.5"
+                    />
+                  </span>
+                  <span className="truncate font-semibold text-slate-900">
+                    {dstWallet || "Pilih dompet tujuan"}
+                  </span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+              </button>
             </div>
           )}
         </div>
 
         {type !== "Transfer" && (
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Kategori
-              </label>
-              <select
-                value={category}
-                onChange={(e) => {
-                  setCategory(e.target.value);
-                  setSubcategory("");
-                }}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              >
-                {categoryOptions.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {subcategories.length > 0 && (
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Subkategori
-                </label>
-                <select
-                  value={subcategory}
-                  onChange={(e) => setSubcategory(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Kategori
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setCatTab(type === "Income" ? "INCOME" : "EXPENSE");
+                setCatSearch("");
+                setCatSearchOpen(false);
+                setPickerView("category");
+              }}
+              className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm transition hover:bg-slate-50"
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
+                  style={{ backgroundColor: selectedCatObj?.color || "#0F766E" }}
                 >
-                  <option value="">— Tanpa subkategori —</option>
-                  {subcategories.map((s) => (
-                    <option key={s.id} value={s.name}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+                  <CategoryIcon
+                    icon={selectedCatObj?.icon || "tag"}
+                    className="h-3.5 w-3.5"
+                  />
+                </span>
+                <span className="truncate font-semibold text-slate-900">
+                  {subcategory ? `${category} · ${subcategory}` : category || "Pilih kategori"}
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            </button>
           </div>
         )}
 
