@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "LocaFin",
-  "short_name": "LocaFin",
+  "name": "Money Compass",
+  "short_name": "Money Compass",
   "description": "Self-hosted offline-first money manager, OCR receipt & bank statement parser",
   "start_url": "/",
   "display": "standalone",

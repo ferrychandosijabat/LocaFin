@@ -78,7 +78,7 @@ def test_built_bundle_has_offline_queue_and_lan_badge() -> None:
     for marker in (
         "lokafin_offline_queue",
         "Idempotency-Key",
-        "LocaFin",
+        "Money Compass",
         "Offline Queue",
     ):
         assert marker in bundle, f"Missing Batch 2 marker in bundle: {marker}"

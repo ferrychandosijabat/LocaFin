@@ -115,6 +115,57 @@ function AppShell() {
   useEffect(() => {
     setTxView(null);
   }, [tab]);
+
+  const navigateTab = (nextTab: string) => {
+    setTxView(null);
+    setAddMenuOpen(false);
+    setQuickOpen(false);
+    if (nextTab !== tab && nextTab !== "dashboard") {
+      try {
+        window.history.pushState({ mcTab: nextTab }, "");
+      } catch {
+        // ignore
+      }
+    }
+    setTab(nextTab);
+  };
+
+  // Push history entry when opening overlays/subpages so Android Back button steps back instead of exiting
+  useEffect(() => {
+    if (txView || quickOpen || addMenuOpen) {
+      try {
+        window.history.pushState({ mcOverlay: true }, "");
+      } catch {
+        // ignore
+      }
+    }
+  }, [Boolean(txView), quickOpen, addMenuOpen]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const ev = new CustomEvent("mc-back", { cancelable: true });
+      const notHandled = window.dispatchEvent(ev);
+      if (!notHandled) return;
+      if (addMenuOpen) {
+        setAddMenuOpen(false);
+        return;
+      }
+      if (quickOpen) {
+        setQuickOpen(false);
+        setQuickDefaultDate(undefined);
+        return;
+      }
+      if (txView) {
+        setTxView(null);
+        return;
+      }
+      if (tab !== "dashboard") {
+        setTab("dashboard");
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [addMenuOpen, quickOpen, txView, tab]);
   const [quickDefaultDate, setQuickDefaultDate] = useState<string | undefined>(undefined);
   const [quickOcrBusy, setQuickOcrBusy] = useState(false);
   const [quickOcrToast, setQuickOcrToast] = useState<string | null>(null);
@@ -362,10 +413,10 @@ function AppShell() {
             <div className="flex items-center gap-2.5">
               <img
                 src="/icons/icon-192.png"
-                alt="LocaFin"
+                alt="Money Compass"
                 className="h-9 w-9 rounded-lg object-cover"
               />
-              <h1 className="text-xl font-bold text-slate-900">LocaFin</h1>
+              <h1 className="text-xl font-bold text-slate-900">Money Compass</h1>
             </div>
             <button
               type="button"
@@ -378,8 +429,8 @@ function AppShell() {
           </div>
           <p className="text-sm text-slate-600">
             {authState.auth_mode === "pin"
-              ? "Masukkan PIN untuk membuka LocaFin."
-              : "Masukkan password untuk membuka LocaFin."}
+              ? "Masukkan PIN untuk membuka Money Compass."
+              : "Masukkan password untuk membuka Money Compass."}
           </p>
           {authErr && (
             <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
@@ -429,13 +480,13 @@ function AppShell() {
           <div className="flex items-center gap-2.5">
             <img
               src="/icons/icon-192.png"
-              alt="LocaFin"
+              alt="Money Compass"
               className="h-9 w-9 shrink-0 rounded-lg object-cover"
             />
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-base font-bold leading-tight text-slate-900">
-                  LocaFin
+                  Money Compass
                 </h1>
                 {accounts.length > 0 && (
                   <div ref={accMenuRef} className="relative">
@@ -557,7 +608,7 @@ function AppShell() {
             {TABS.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
-                onClick={() => setTab(id)}
+                onClick={() => navigateTab(id)}
                 className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-3 text-xs font-semibold leading-none transition-colors ${
                   tab === id
                     ? "bg-teal-700 text-white"
@@ -633,7 +684,7 @@ function AppShell() {
           <div className="flex items-center gap-1.5 md:hidden">
             <button
               type="button"
-              onClick={() => setTab("settings")}
+              onClick={() => navigateTab("settings")}
               title="Settings"
               aria-label="Settings"
               className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
@@ -738,7 +789,12 @@ function AppShell() {
         {tab === "bills" && <RecurringBills />}
         {tab === "debts" && <Debts />}
         {(tab === "wallets" || tab === "manage") && (
-          <CategoriesWallets accountId={activeAccountId} />
+          <CategoriesWallets
+            accountId={activeAccountId}
+            preferences={preferences}
+            refreshToken={txRefreshToken}
+            onOpenTransaction={(tx) => setTxView({ mode: "detail", tx })}
+          />
         )}
         {tab === "categories" && <CategoriesDashboard />}
         {tab === "insights" && <InsightsHub />}
@@ -833,7 +889,7 @@ function AppShell() {
         <div className="grid grid-cols-5 items-center px-1 py-1.5">
           <button
             type="button"
-            onClick={() => setTab("dashboard")}
+            onClick={() => navigateTab("dashboard")}
             className={`flex flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold ${
               tab === "dashboard" ? "text-teal-700" : "text-slate-600"
             }`}
@@ -844,7 +900,7 @@ function AppShell() {
 
           <button
             type="button"
-            onClick={() => setTab("calendar")}
+            onClick={() => navigateTab("calendar")}
             className={`flex flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold ${
               tab === "calendar" ? "text-teal-700" : "text-slate-600"
             }`}
@@ -867,7 +923,7 @@ function AppShell() {
 
           <button
             type="button"
-            onClick={() => setTab("statistic")}
+            onClick={() => navigateTab("statistic")}
             className={`flex flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold ${
               tab === "statistic" ? "text-teal-700" : "text-slate-600"
             }`}
@@ -878,7 +934,7 @@ function AppShell() {
 
           <button
             type="button"
-            onClick={() => setTab("wallets")}
+            onClick={() => navigateTab("wallets")}
             className={`flex flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-semibold ${
               tab === "wallets" ? "text-teal-700" : "text-slate-600"
             }`}
