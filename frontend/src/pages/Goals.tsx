@@ -9,6 +9,7 @@ import {
   formatIDR,
   GoalItem,
 } from "../lib/api";
+import { notifyFeedback } from "../lib/feedback";
 
 interface GoalsProps {
   accountId: number | null;
@@ -98,9 +99,12 @@ export const Goals: React.FC<GoalsProps> = ({ accountId }) => {
       setTargetDate("");
       setShowForm(false);
       setMsg("Goal baru berhasil dibuat.");
+      notifyFeedback("success", "Goal baru berhasil dibuat.");
       await load();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Gagal membuat goal.");
+      const eMsg = e instanceof Error ? e.message : "Gagal membuat goal.";
+      setErr(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -111,14 +115,17 @@ export const Goals: React.FC<GoalsProps> = ({ accountId }) => {
     try {
       const updated = await contributeGoalApi(goalId, val);
       setContribMap((prev) => ({ ...prev, [goalId]: "" }));
-      setMsg(
+      const okMsg =
         updated.status === "ACHIEVED"
           ? `Selamat! Goal "${updated.name}" tercapai.`
-          : `Saldo goal "${updated.name}" bertambah ${formatIDR(val)}.`
-      );
+          : `Saldo goal "${updated.name}" bertambah ${formatIDR(val)}.`;
+      setMsg(okMsg);
+      notifyFeedback("success", okMsg);
       await load();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Gagal menambah tabungan goal.");
+      const eMsg = e instanceof Error ? e.message : "Gagal menambah tabungan goal.";
+      setErr(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -126,9 +133,12 @@ export const Goals: React.FC<GoalsProps> = ({ accountId }) => {
     if (!window.confirm("Hapus goal ini?")) return;
     try {
       await deleteGoalApi(goalId);
+      notifyFeedback("success", "Goal berhasil dihapus.");
       await load();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Gagal menghapus goal.");
+      const eMsg = e instanceof Error ? e.message : "Gagal menghapus goal.";
+      setErr(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 

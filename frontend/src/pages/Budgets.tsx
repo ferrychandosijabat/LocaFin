@@ -10,6 +10,7 @@ import {
   formatIDR,
 } from "../lib/api";
 import { useTheme } from "../lib/theme";
+import { notifyFeedback } from "../lib/feedback";
 import { useFormDraft } from "../lib/useFormDraft";
 
 const BADGE_CLASS: Record<string, string> = {
@@ -116,11 +117,15 @@ export const Budgets: React.FC = () => {
           rollover_enabled: rollover,
         }),
       });
-      setInfo(`Anggaran kategori ${resolvedCategory} untuk ${monthKey} tersimpan.`);
+      const okMsg = `Anggaran kategori ${resolvedCategory} untuk ${monthKey} tersimpan.`;
+      setInfo(okMsg);
+      notifyFeedback("success", okMsg);
       clearBudgetDraft({ category: resolvedCategory, limitAmount: "1500000", rollover: false });
       await loadBudgets(monthKey);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyimpan anggaran.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menyimpan anggaran.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -145,15 +150,20 @@ export const Budgets: React.FC = () => {
       });
       setData(res.status);
       if (res.copied_count === 0 && res.skipped_count === 0) {
-        setInfo(`Tidak ada anggaran di bulan sebelumnya (${res.source_month}) untuk disalin.`);
+        const msg = `Tidak ada anggaran di bulan sebelumnya (${res.source_month}) untuk disalin.`;
+        setInfo(msg);
+        notifyFeedback("info", msg);
       } else {
-        setInfo(
+        const msg =
           `Berhasil menyalin ${res.copied_count} anggaran dari ${res.source_month} ke ${res.target_month}` +
-            (res.skipped_count > 0 ? ` (${res.skipped_count} kategori sudah ada & dilewati).` : ".")
-        );
+          (res.skipped_count > 0 ? ` (${res.skipped_count} kategori sudah ada & dilewati).` : ".");
+        setInfo(msg);
+        notifyFeedback("success", msg);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyalin anggaran bulan lalu.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menyalin anggaran bulan lalu.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     } finally {
       setCopyBusy(false);
     }
@@ -162,9 +172,12 @@ export const Budgets: React.FC = () => {
   const handleDelete = async (id: number) => {
     try {
       await apiFetch(`/api/budgets/${id}`, { method: "DELETE" });
+      notifyFeedback("success", "Anggaran berhasil dihapus.");
       await loadBudgets(monthKey);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menghapus anggaran.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menghapus anggaran.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -179,8 +192,11 @@ export const Budgets: React.FC = () => {
       await loadBudgets(monthKey);
       setBudgetField("category", res.category);
       setInfo(`Kategori "${res.category}" ditambahkan.`);
+      notifyFeedback("success", `Kategori "${res.category}" ditambahkan.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menambah kategori.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menambah kategori.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 

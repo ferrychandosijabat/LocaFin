@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Eye, EyeOff, KeyRound, Lock, ShieldOff, Unlock } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import { notifyFeedback } from "../lib/feedback";
 
 export interface AuthState {
   auth_required: boolean;
@@ -76,14 +77,17 @@ export function Account({ authState, onAuthChange, onLockNow }: AccountProps) {
       setCurrentSecret("");
       setNewSecret("");
       setConfirmSecret("");
-      setSuccess(
+      const okMsg =
         mode === "pin"
           ? "PIN angka berhasil disimpan."
-          : "Password berhasil disimpan."
-      );
+          : "Password berhasil disimpan.";
+      setSuccess(okMsg);
+      notifyFeedback("success", okMsg);
       await onAuthChange();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyimpan kunci.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menyimpan kunci.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     } finally {
       setBusy(false);
     }
@@ -104,10 +108,14 @@ export function Account({ authState, onAuthChange, onLockNow }: AccountProps) {
         body: JSON.stringify({ current_secret: disableSecret.trim() }),
       });
       setDisableSecret("");
-      setSuccess("Kunci dinonaktifkan. Money Compass sekarang terbuka tanpa PIN.");
+      const okMsg = "Kunci dinonaktifkan. Money Compass sekarang terbuka tanpa PIN.";
+      setSuccess(okMsg);
+      notifyFeedback("success", okMsg);
       await onAuthChange();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menonaktifkan kunci.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menonaktifkan kunci.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     } finally {
       setBusy(false);
     }

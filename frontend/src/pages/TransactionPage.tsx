@@ -2,20 +2,21 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
-  Check,
   ChevronRight,
   Copy,
+  Loader2,
   Pencil,
   Plus,
-  Search,
   Trash2,
-  X,
 } from "lucide-react";
+import { notifyFeedback } from "../lib/feedback";
+import { CategoryPickerPage } from "../components/CategoryPickerPage";
 import {
   CATEGORY_ICON_TEMPLATES,
   CategoryIcon,
 } from "../components/CategoryVisuals";
 import { ColorPickerPanel } from "../components/ColorPalette";
+import { WalletPickerPage } from "../components/WalletPickerPage";
 import {
   WALLET_ICON_TEMPLATES,
   WalletIcon,
@@ -155,9 +156,6 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
   const [pickerView, setPickerView] = useState<
     null | "wallet-src" | "wallet-dst" | "category"
   >(null);
-  const [catTab, setCatTab] = useState<"INCOME" | "EXPENSE">("EXPENSE");
-  const [catSearchOpen, setCatSearchOpen] = useState(false);
-  const [catSearch, setCatSearch] = useState("");
 
   // Inline sub-page for quick-creating Wallet or Category from picker
   const [creatingWallet, setCreatingWallet] = useState(false);
@@ -173,9 +171,6 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
   const [newCSub, setNewCSub] = useState("");
   const [newCColor, setNewCColor] = useState("#0F766E");
   const [newCIcon, setNewCIcon] = useState("tag");
-
-  const [subPickerTargetCat, setSubPickerTargetCat] = useState<string | null>(null);
-  const [newSubName, setNewSubName] = useState("");
 
   const initialSrc = tx ? tx.source_wallet || tx.wallet_raw : getLastWallet("BCA");
   const initialDst = tx ? tx.target_wallet || "" : getLastTransferTarget("SeaBank");
@@ -245,7 +240,6 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
     setPickerView(null);
     setCreatingWallet(false);
     setCreatingCat(false);
-    setSubPickerTargetCat(null);
   }, [tx, mode]);
 
   // Push history entry when opening picker or sub-create screens; handle Android Back button
@@ -371,8 +365,11 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
       setNewWExclude(false);
       setCreatingWallet(false);
       setPickerView(null);
+      notifyFeedback("success", `Dompet "${clean}" berhasil ditambahkan.`);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Gagal menambah dompet.");
+      const msg = error instanceof Error ? error.message : "Gagal menambah dompet.";
+      setErr(msg);
+      notifyFeedback("error", msg);
     } finally {
       setBusy(false);
     }
@@ -405,15 +402,18 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
       setNewCSub("");
       setCreatingCat(false);
       setPickerView(null);
+      notifyFeedback("success", `Kategori "${res.category}" berhasil ditambahkan.`);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Gagal menambah kategori.");
+      const msg = error instanceof Error ? error.message : "Gagal menambah kategori.";
+      setErr(msg);
+      notifyFeedback("error", msg);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleQuickCreateSubcategory = async (catName: string) => {
-    const clean = newSubName.trim();
+  const handleQuickCreateSubcategory = async (catName: string, subName: string) => {
+    const clean = subName.trim();
     if (!clean) return;
     setBusy(true);
     setErr(null);
@@ -422,11 +422,12 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
       await reloadMeta();
       setCategory(catName);
       setSubcategory(clean);
-      setNewSubName("");
-      setSubPickerTargetCat(null);
       setPickerView(null);
+      notifyFeedback("success", `Subkategori "${clean}" berhasil ditambahkan.`);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Gagal menambah subkategori.");
+      const msg = error instanceof Error ? error.message : "Gagal menambah subkategori.";
+      setErr(msg);
+      notifyFeedback("error", msg);
     } finally {
       setBusy(false);
     }
@@ -449,16 +450,6 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
   const activeWallets = useMemo(
     () => wallets.filter((w) => !w.is_archived),
     [wallets]
-  );
-
-  const includedWallets = useMemo(
-    () => activeWallets.filter((w) => !w.exclude_from_balance),
-    [activeWallets]
-  );
-
-  const excludedWallets = useMemo(
-    () => activeWallets.filter((w) => Boolean(w.exclude_from_balance)),
-    [activeWallets]
   );
 
   const mergedCategories = useMemo<CategoryDetail[]>(() => {
@@ -488,31 +479,6 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
     }
     return Array.from(byName.values());
   }, [catDetails, categories]);
-
-  const filteredCategories = useMemo(() => {
-    const q = catSearch.trim().toLowerCase();
-    return mergedCategories
-      .filter((c) => {
-        if (c.name === "Transfer") return false;
-        const cType = c.type || "EXPENSE";
-        if (!q && cType !== catTab) return false;
-        if (!q) return true;
-        if (c.name.toLowerCase().includes(q)) return true;
-        return (c.subcategories || []).some((s) =>
-          s.name.toLowerCase().includes(q)
-        );
-      })
-      .map((c) => {
-        if (!q) return c;
-        const catMatches = c.name.toLowerCase().includes(q);
-        const subs = catMatches
-          ? c.subcategories || []
-          : (c.subcategories || []).filter((s) =>
-              s.name.toLowerCase().includes(q)
-            );
-        return { ...c, subcategories: subs };
-      });
-  }, [mergedCategories, catTab, catSearch]);
 
   const srcWalletObj = activeWallets.find((w) => w.name === srcWallet);
   const dstWalletObj = activeWallets.find((w) => w.name === dstWallet);
@@ -566,15 +532,17 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
           method: "PUT",
           body: JSON.stringify(payload),
         });
+        notifyFeedback("success", "Perubahan transaksi berhasil disimpan.");
       } else {
         const res = await postTransactionIdempotent(
           { ...payload, fee_amount: 0 },
           `${mode === "duplicate" ? "Duplikat" : type}: ${memo.trim() || category}`
         );
         if (!res.queued && res.inserted === 0) {
-          setErr(
-            "Transaksi identik sudah ada (terdeteksi duplikat). Ubah tanggal, nominal, atau memo lalu simpan lagi."
-          );
+          const dupMsg =
+            "Transaksi identik sudah ada (terdeteksi duplikat). Ubah tanggal, nominal, atau memo lalu simpan lagi.";
+          setErr(dupMsg);
+          notifyFeedback("error", dupMsg);
           setBusy(false);
           return;
         }
@@ -589,10 +557,20 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
             // ignore
           }
         }
+        notifyFeedback(
+          res.queued ? "info" : "success",
+          res.queued
+            ? "Offline: transaksi masuk Offline Queue & akan sync otomatis."
+            : mode === "duplicate"
+            ? "Duplikat transaksi berhasil disimpan."
+            : "Transaksi berhasil disimpan."
+        );
       }
       onClose(true);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Gagal menyimpan transaksi.");
+      const msg = error instanceof Error ? error.message : "Gagal menyimpan transaksi.";
+      setErr(msg);
+      notifyFeedback("error", msg);
     } finally {
       setBusy(false);
     }
@@ -604,9 +582,12 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
     setErr(null);
     try {
       await apiFetch(`/api/transactions/${tx.id}`, { method: "DELETE" });
+      notifyFeedback("success", "Transaksi berhasil dihapus.");
       onClose(true);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Gagal menghapus transaksi.");
+      const msg = error instanceof Error ? error.message : "Gagal menghapus transaksi.";
+      setErr(msg);
+      notifyFeedback("error", msg);
       setConfirmDelete(false);
     } finally {
       setBusy(false);
@@ -858,110 +839,25 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
   /* ------------------------ Sub-menu: Select Wallet ------------------------ */
   if (pickerView === "wallet-src" || pickerView === "wallet-dst") {
     const selectedName = pickerView === "wallet-src" ? srcWallet : dstWallet;
-    const handleSelectWallet = (name: string) => {
-      if (pickerView === "wallet-src") {
-        setSrcWallet(name);
-      } else {
-        setDstWallet(name);
-      }
-      setPickerView(null);
-    };
-
-    const renderWalletRow = (w: WalletBalance) => {
-      const checked = selectedName === w.name;
-      return (
-        <button
-          key={w.id || w.name}
-          type="button"
-          onClick={() => handleSelectWallet(w.name)}
-          className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-slate-50"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <span
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
-              style={{ backgroundColor: w.color || "#0F766E" }}
-            >
-              <WalletIcon icon={w.icon || "wallet"} className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-bold text-slate-900">
-                {w.name}
-              </div>
-              <div className="text-xs font-medium text-slate-500">
-                {formatIDR(w.balance)}
-              </div>
-            </div>
-          </div>
-          <span
-            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
-              checked
-                ? "border-teal-600 bg-teal-600 text-white"
-                : "border-slate-300 bg-transparent"
-            }`}
-          >
-            {checked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-          </span>
-        </button>
-      );
-    };
-
     return (
-      <div className="mx-auto max-w-xl space-y-3">
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setPickerView(null)}
-              aria-label="Kembali"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-            <h2 className="text-base font-bold text-slate-900">
-              {pickerView === "wallet-dst" ? "Pilih Dompet Tujuan" : "Select wallet"}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setErr(null);
-              setCreatingWallet(true);
-            }}
-            title="Tambah Dompet Baru"
-            aria-label="Tambah Dompet Baru"
-            className="inline-flex h-8 items-center gap-1 rounded-lg bg-teal-700 px-2.5 text-xs font-semibold text-white hover:bg-teal-800"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Tambah</span>
-          </button>
-        </div>
-
-        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-          {includedWallets.length > 0 && (
-            <div className="space-y-1">
-              <div className="px-2 pb-1 text-xs font-semibold text-slate-500">
-                Included in total
-              </div>
-              {includedWallets.map(renderWalletRow)}
-            </div>
-          )}
-
-          {excludedWallets.length > 0 && (
-            <div className="space-y-1 border-t border-slate-100 pt-3">
-              <div className="px-2 pb-1 text-xs font-semibold text-slate-500">
-                Excluded from total
-              </div>
-              {excludedWallets.map(renderWalletRow)}
-            </div>
-          )}
-
-          {activeWallets.length === 0 && (
-            <div className="py-8 text-center text-xs text-slate-500">
-              Belum ada dompet aktif.
-            </div>
-          )}
-        </div>
-      </div>
+      <WalletPickerPage
+        title={pickerView === "wallet-dst" ? "Pilih Dompet Tujuan" : "Select wallet"}
+        wallets={activeWallets}
+        selectedWallet={selectedName}
+        onSelect={(name) => {
+          if (pickerView === "wallet-src") {
+            setSrcWallet(name);
+          } else {
+            setDstWallet(name);
+          }
+          setPickerView(null);
+        }}
+        onBack={() => setPickerView(null)}
+        onAddNew={() => {
+          setErr(null);
+          setCreatingWallet(true);
+        }}
+      />
     );
   }
 
@@ -1087,210 +983,26 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
   /* ------------------------ Sub-menu: Select Category ------------------------ */
   if (pickerView === "category") {
     return (
-      <div className="mx-auto max-w-xl space-y-3">
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex items-center justify-between px-3 py-2.5">
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setPickerView(null)}
-                aria-label="Kembali"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
-              >
-                <ArrowLeft className="h-5 w-5" />
-              </button>
-              <h2 className="text-base font-bold text-slate-900">Select Category</h2>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setCatSearchOpen((v) => {
-                    if (v) setCatSearch("");
-                    return !v;
-                  });
-                }}
-                aria-label="Cari kategori"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
-              >
-                {catSearchOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setErr(null);
-                  setNewCType(catTab);
-                  setCreatingCat(true);
-                }}
-                title="Tambah Kategori Baru"
-                aria-label="Tambah Kategori Baru"
-                className="inline-flex h-8 items-center gap-1 rounded-lg bg-teal-700 px-2.5 text-xs font-semibold text-white hover:bg-teal-800"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Tambah</span>
-              </button>
-            </div>
-          </div>
-
-          {catSearchOpen && (
-            <div className="border-t border-slate-100 px-3 py-2">
-              <input
-                type="text"
-                autoFocus
-                value={catSearch}
-                onChange={(e) => setCatSearch(e.target.value)}
-                placeholder="Cari kategori atau subkategori..."
-                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
-              />
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 border-t border-slate-100 text-xs font-bold">
-            {(["INCOME", "EXPENSE"] as const).map((t) => {
-              const active = catTab === t;
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setCatTab(t)}
-                  className={`border-b-2 py-2.5 text-center tracking-wide transition ${
-                    active
-                      ? "border-teal-700 text-slate-900"
-                      : "border-transparent text-slate-500 hover:text-slate-700"
-                  }`}
-                >
-                  {t}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm">
-          {filteredCategories.map((c) => {
-            const catSelected = category === c.name && !subcategory;
-            const subs = c.subcategories || [];
-            const catColor = c.color || "#0F766E";
-            return (
-              <div key={c.name} className="space-y-0.5">
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCategory(c.name);
-                      setSubcategory("");
-                      setPickerView(null);
-                    }}
-                    className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-slate-50"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <span
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
-                        style={{ backgroundColor: catColor }}
-                      >
-                        <CategoryIcon icon={c.icon || "tag"} className="h-5 w-5" />
-                      </span>
-                      <span className="truncate text-sm font-bold text-slate-900">
-                        {c.name}
-                      </span>
-                    </div>
-                    <span
-                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
-                        catSelected
-                          ? "border-teal-600 bg-teal-600 text-white"
-                          : "border-slate-300 bg-transparent"
-                      }`}
-                    >
-                      {catSelected && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSubPickerTargetCat((prev) =>
-                        prev === c.name ? null : c.name
-                      );
-                      setNewSubName("");
-                    }}
-                    title={`Tambah subkategori ke ${c.name}`}
-                    className="shrink-0 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-teal-700 hover:bg-teal-50"
-                  >
-                    + Sub
-                  </button>
-                </div>
-
-                {subPickerTargetCat === c.name && (
-                  <div className="ml-12 flex items-center gap-1.5 py-1 pr-2">
-                    <input
-                      type="text"
-                      value={newSubName}
-                      onChange={(e) => setNewSubName(e.target.value)}
-                      placeholder={`Subkategori baru untuk ${c.name}...`}
-                      className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={busy || !newSubName.trim()}
-                      onClick={() => handleQuickCreateSubcategory(c.name)}
-                      className="rounded-lg bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-60"
-                    >
-                      Simpan
-                    </button>
-                  </div>
-                )}
-
-                {subs.length > 0 && (
-                  <div className="ml-7 border-l border-dashed border-slate-300 pl-4">
-                    {subs.map((sub) => {
-                      const subSelected =
-                        category === c.name && subcategory === sub.name;
-                      return (
-                        <button
-                          key={sub.id}
-                          type="button"
-                          onClick={() => {
-                            setCategory(c.name);
-                            setSubcategory(sub.name);
-                            setPickerView(null);
-                          }}
-                          className="flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-slate-50"
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-3">
-                            <span
-                              className="h-2.5 w-2.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: catColor }}
-                            />
-                            <span className="truncate text-sm font-medium text-slate-800">
-                              {sub.name}
-                            </span>
-                          </div>
-                          <span
-                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
-                              subSelected
-                                ? "border-teal-600 bg-teal-600 text-white"
-                                : "border-slate-300 bg-transparent"
-                            }`}
-                          >
-                            {subSelected && (
-                              <Check className="h-3.5 w-3.5 stroke-[3]" />
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          {filteredCategories.length === 0 && (
-            <div className="py-8 text-center text-xs text-slate-500">
-              Tidak ada kategori yang cocok.
-            </div>
-          )}
-        </div>
-      </div>
+      <CategoryPickerPage
+        title="Select Category"
+        categories={mergedCategories}
+        selectedCategory={category}
+        selectedSubcategory={subcategory}
+        initialTab={type === "Income" ? "INCOME" : "EXPENSE"}
+        allowSubcategories
+        onSelect={(catName, subName) => {
+          setCategory(catName);
+          setSubcategory(subName);
+          setPickerView(null);
+        }}
+        onBack={() => setPickerView(null)}
+        onAddNew={(activeTab) => {
+          setErr(null);
+          setNewCType(activeTab);
+          setCreatingCat(true);
+        }}
+        onQuickAddSubcategory={handleQuickCreateSubcategory}
+      />
     );
   }
 
@@ -1462,12 +1174,7 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
             </label>
             <button
               type="button"
-              onClick={() => {
-                setCatTab(type === "Income" ? "INCOME" : "EXPENSE");
-                setCatSearch("");
-                setCatSearchOpen(false);
-                setPickerView("category");
-              }}
+              onClick={() => setPickerView("category")}
               className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm transition hover:bg-slate-50"
             >
               <span className="flex min-w-0 items-center gap-2.5">
@@ -1510,9 +1217,12 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
           <button
             type="submit"
             disabled={busy}
-            className="flex-1 rounded-lg bg-teal-700 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-teal-700 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
           >
-            {busy ? "Menyimpan..." : isEdit ? "Simpan Perubahan" : "Simpan Sebagai Transaksi Baru"}
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+            <span>
+              {busy ? "Menyimpan..." : isEdit ? "Simpan Perubahan" : "Simpan Sebagai Transaksi Baru"}
+            </span>
           </button>
         </div>
       </form>

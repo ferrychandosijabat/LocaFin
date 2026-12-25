@@ -26,6 +26,7 @@ import {
   updateAccountApi,
 } from "../lib/api";
 import { useTheme } from "../lib/theme";
+import { notifyFeedback } from "../lib/feedback";
 
 interface SettingsHubProps {
   accounts: AccountItem[];
@@ -66,9 +67,12 @@ export const SettingsHub: React.FC<SettingsHubProps> = ({
       const updated = await savePreferences(patch);
       onPreferencesChange(updated);
       setMsg("Pengaturan tersimpan.");
+      notifyFeedback("success", "Pengaturan tersimpan.");
       setTimeout(() => setMsg(null), 2000);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Gagal menyimpan pengaturan.");
+      const eMsg = e instanceof Error ? e.message : "Gagal menyimpan pengaturan.";
+      setErr(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -79,9 +83,12 @@ export const SettingsHub: React.FC<SettingsHubProps> = ({
     try {
       const next = await createAccountApi(newAccName.trim());
       onAccountsChange(next);
+      notifyFeedback("success", `Akun "${newAccName.trim()}" berhasil ditambahkan.`);
       setNewAccName("");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Gagal menambah akun.");
+      const eMsg = e instanceof Error ? e.message : "Gagal menambah akun.";
+      setErr(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 

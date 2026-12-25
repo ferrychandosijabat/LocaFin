@@ -18,6 +18,8 @@ import {
 import { CategoryIcon } from "../components/CategoryVisuals";
 import { DailyTransactionList } from "../components/DailyTransactionList";
 import { formatMonthLabel, stepMonthKey } from "../components/MonthHeaderBar";
+import { WalletPickerPage } from "../components/WalletPickerPage";
+import { notifyFeedback } from "../lib/feedback";
 import {
   WALLET_ICON_TEMPLATES,
   WalletIcon,
@@ -278,6 +280,7 @@ export const CategoriesWallets: React.FC<{
   // Selected wallet detail / transactions sub-page
   const [selectedWalletName, setSelectedWalletName] = useState<string | null>(null);
   const [walletView, setWalletView] = useState<"detail" | "transactions">("detail");
+  const [walletPickerOpen, setWalletPickerOpen] = useState(false);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string | null>(null);
   const [walletTxs, setWalletTxs] = useState<TransactionRow[]>([]);
   const [txLoading, setTxLoading] = useState(false);
@@ -359,17 +362,22 @@ export const CategoriesWallets: React.FC<{
 
   // Push history entry for subpages and handle Android Back button
   useEffect(() => {
-    if (editorMode !== "closed" || selectedWalletName) {
+    if (editorMode !== "closed" || selectedWalletName || walletPickerOpen) {
       try {
         window.history.pushState({ mcWalletSub: true }, "");
       } catch {
         // ignore
       }
     }
-  }, [editorMode, selectedWalletName, walletView]);
+  }, [editorMode, selectedWalletName, walletView, walletPickerOpen]);
 
   useEffect(() => {
     const onBack = (e: Event) => {
+      if (walletPickerOpen) {
+        e.preventDefault();
+        setWalletPickerOpen(false);
+        return;
+      }
       if (editorMode !== "closed") {
         e.preventDefault();
         closeEditorWithConfirm();
@@ -388,7 +396,7 @@ export const CategoriesWallets: React.FC<{
     window.addEventListener("mc-back", onBack);
     return () => window.removeEventListener("mc-back", onBack);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editorMode, selectedWalletName, walletView, editorDirty, wName, wInitBal, wColor, wIcon]);
+  }, [editorMode, selectedWalletName, walletView, walletPickerOpen, editorDirty, wName, wInitBal, wColor, wIcon]);
 
   useEffect(() => {
     if (!periodMenuOpen) return;
@@ -625,7 +633,9 @@ export const CategoriesWallets: React.FC<{
         } catch {
           // ignore
         }
-        setMsg(`Dompet "${wName.trim()}" berhasil ditambahkan.`);
+        const okMsg = `Dompet "${wName.trim()}" berhasil ditambahkan.`;
+        setMsg(okMsg);
+        notifyFeedback("success", okMsg);
       } else if (editorMode === "edit" && editingWallet) {
         await updateWallet(editingWallet.id, {
           initial_balance: parseFloat(wInitBal) || 0,
@@ -633,13 +643,17 @@ export const CategoriesWallets: React.FC<{
           color: normalizedHex,
           icon: wIcon,
         });
-        setMsg(`Tampilan & saldo awal dompet "${editingWallet.name}" disimpan.`);
+        const okMsg = `Tampilan & saldo awal dompet "${editingWallet.name}" disimpan.`;
+        setMsg(okMsg);
+        notifyFeedback("success", okMsg);
       }
       setEditorDirty(false);
       setEditorMode("closed");
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyimpan dompet.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menyimpan dompet.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -650,10 +664,14 @@ export const CategoriesWallets: React.FC<{
       await deleteWallet(w.id);
       if (selectedWalletName === w.name) setSelectedWalletName(null);
       if (editingWallet?.id === w.id) setEditorMode("closed");
-      setMsg(`Dompet "${w.name}" dihapus.`);
+      const okMsg = `Dompet "${w.name}" dihapus.`;
+      setMsg(okMsg);
+      notifyFeedback("success", okMsg);
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menghapus dompet.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menghapus dompet.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -803,13 +821,15 @@ export const CategoriesWallets: React.FC<{
       );
       setAdjustOpen(false);
       setAdjustMemo("");
-      setMsg(
-        `Saldo ${selectedWalletObj.name} disesuaikan ke ${formatIDR(targetBal)} (transaksi adjustment ${formatIDR(diff, true)} dicatat).`
-      );
+      const okMsg = `Saldo ${selectedWalletObj.name} disesuaikan ke ${formatIDR(targetBal)} (transaksi adjustment ${formatIDR(diff, true)} dicatat).`;
+      setMsg(okMsg);
+      notifyFeedback("success", okMsg);
       await loadAll();
       await loadWalletTransactions(selectedWalletObj.name);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyesuaikan saldo.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menyesuaikan saldo.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     } finally {
       setAdjustBusy(false);
     }
@@ -1031,6 +1051,23 @@ export const CategoriesWallets: React.FC<{
     );
   }
 
+  if (walletPickerOpen && selectedWalletObj) {
+    return (
+      <WalletPickerPage
+        title="Pilih Dompet"
+        wallets={wallets.filter((w) => !w.is_archived)}
+        selectedWallet={selectedWalletObj.name}
+        onSelect={(name) => {
+          setSelectedWalletName(name);
+          setTxSearch("");
+          setAdjustOpen(false);
+          setWalletPickerOpen(false);
+        }}
+        onBack={() => setWalletPickerOpen(false)}
+      />
+    );
+  }
+
   /* -------------------- Page: Wallet "Lihat Semua" (Dashboard-like) -------------------- */
   if (selectedWalletObj && walletView === "transactions") {
     const accent = selectedWalletObj.color || "#0F766E";
@@ -1046,29 +1083,21 @@ export const CategoriesWallets: React.FC<{
             Kembali ke Detail {selectedWalletObj.name}
           </button>
 
-          <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWalletPickerOpen(true)}
+            aria-label="Ganti dompet"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50"
+          >
             <span
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-white"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-white"
               style={{ backgroundColor: accent }}
             >
-              <WalletIcon icon={selectedWalletObj.icon} className="h-4 w-4" />
+              <WalletIcon icon={selectedWalletObj.icon} className="h-3.5 w-3.5" />
             </span>
-            <select
-              value={selectedWalletObj.name}
-              onChange={(e) => {
-                setSelectedWalletName(e.target.value);
-                setTxSearch("");
-              }}
-              aria-label="Ganti dompet"
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800"
-            >
-              {wallets.map((w) => (
-                <option key={w.id} value={w.name}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
-          </div>
+            <span>{selectedWalletObj.name}</span>
+            <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+          </button>
         </div>
 
         {/* Period Stepper & Mode Filter (identical pattern to Dashboard) */}
@@ -1441,21 +1470,15 @@ export const CategoriesWallets: React.FC<{
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                   Dompet Aktif
                 </div>
-                <select
-                  value={selectedWalletObj.name}
-                  onChange={(e) => {
-                    setSelectedWalletName(e.target.value);
-                    setAdjustOpen(false);
-                  }}
+                <button
+                  type="button"
+                  onClick={() => setWalletPickerOpen(true)}
                   aria-label="Ganti dompet"
-                  className="mt-0.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-base font-extrabold text-slate-900"
+                  className="mt-0.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-base font-extrabold text-slate-900 hover:bg-slate-50"
                 >
-                  {wallets.map((w) => (
-                    <option key={w.id} value={w.name}>
-                      {w.name}
-                    </option>
-                  ))}
-                </select>
+                  <span>{selectedWalletObj.name}</span>
+                  <ChevronDown className="h-4 w-4 text-slate-400" />
+                </button>
               </div>
             </div>
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Camera, FileSpreadsheet, Save, Trash2, Upload } from "lucide-react";
 import { apiFetch, fetchCategories, fetchWallets, formatIDR, StagingRow } from "../lib/api";
+import { notifyFeedback } from "../lib/feedback";
 import { confirmIfDirty, getLastWallet, setLastWallet } from "../lib/useFormDraft";
 
 const STAGING_SESSION_KEY = "lokafin_draft_staging_session";
@@ -196,9 +197,9 @@ export const StagingImport: React.FC = () => {
           body: JSON.stringify({ rows, source_type: "staging" }),
         }
       );
-      setMsg(
-        `Berhasil menyimpan ${res.inserted} transaksi ke SQLite (${res.skipped} duplikat dilewati).`
-      );
+      const okMsg = `Berhasil menyimpan ${res.inserted} transaksi ke SQLite (${res.skipped} duplikat dilewati).`;
+      setMsg(okMsg);
+      notifyFeedback("success", okMsg);
       setRows([]);
       setSummaries([]);
       try {
@@ -207,7 +208,9 @@ export const StagingImport: React.FC = () => {
         // ignore
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyimpan ke database.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menyimpan ke database.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     } finally {
       setLoading(false);
     }

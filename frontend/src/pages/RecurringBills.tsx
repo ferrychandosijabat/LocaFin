@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Bell, CheckCircle2, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { apiFetch, fetchWallets, formatIDR, RecurringBill } from "../lib/api";
+import { notifyFeedback } from "../lib/feedback";
 import { useFormDraft } from "../lib/useFormDraft";
 
 const BILL_BADGE: Record<string, string> = {
@@ -105,13 +106,17 @@ export const RecurringBills: React.FC = () => {
           is_active: true,
         }),
       });
-      setMsg(`Tagihan "${title}" berhasil ditambahkan.`);
+      const okMsg = `Tagihan "${title}" berhasil ditambahkan.`;
+      setMsg(okMsg);
+      notifyFeedback("success", okMsg);
       clearBillDraft({
         nextDue: new Date().toISOString().slice(0, 10),
       });
       await loadBills();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menambah tagihan.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menambah tagihan.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -123,21 +128,26 @@ export const RecurringBills: React.FC = () => {
         `/api/bills/${bill.id}/pay`,
         { method: "POST", body: "{}" }
       );
-      setMsg(
-        `Tagihan "${bill.title}" dicatat ke Expense (#${res.transaction_id}). Jatuh tempo berikutnya: ${res.bill.next_due_date}`
-      );
+      const okMsg = `Tagihan "${bill.title}" dicatat ke Expense (#${res.transaction_id}). Jatuh tempo berikutnya: ${res.bill.next_due_date}`;
+      setMsg(okMsg);
+      notifyFeedback("success", okMsg);
       await loadBills();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mencatat pembayaran tagihan.");
+      const eMsg = err instanceof Error ? err.message : "Gagal mencatat pembayaran tagihan.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
   const handleDelete = async (billId: number) => {
     try {
       await apiFetch(`/api/bills/${billId}`, { method: "DELETE" });
+      notifyFeedback("success", "Tagihan berhasil dihapus.");
       await loadBills();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menghapus tagihan.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menghapus tagihan.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 

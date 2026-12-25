@@ -1,4 +1,5 @@
 import { enqueueOfflineMutation, generateIdempotencyKey } from "./offlineQueue";
+import { beginGlobalLoading } from "./feedback";
 
 export interface CategoryStyle {
   color: string;
@@ -586,24 +587,36 @@ export async function apiFetch<T>(
     headers.set("X-LokaFin-Token", savedTok);
   }
 
-  const res = await fetch(path, {
-    ...options,
-    headers,
-    credentials: "include",
-  });
+  const method = (options.method || "GET").toUpperCase();
+  const isMutation = method !== "GET" && method !== "HEAD";
+  const stopLoading = isMutation
+    ? beginGlobalLoading(
+        method === "DELETE" ? "Menghapus data..." : "Menyimpan data..."
+      )
+    : () => {};
 
-  if (!res.ok) {
-    let msg = res.statusText;
-    try {
-      const errData = await res.json();
-      msg = errData.detail || msg;
-    } catch {
-      // ignore non-json error
+  try {
+    const res = await fetch(path, {
+      ...options,
+      headers,
+      credentials: "include",
+    });
+
+    if (!res.ok) {
+      let msg = res.statusText;
+      try {
+        const errData = await res.json();
+        msg = errData.detail || msg;
+      } catch {
+        // ignore non-json error
+      }
+      throw new ApiError(res.status, msg);
     }
-    throw new ApiError(res.status, msg);
-  }
 
-  return res.json() as Promise<T>;
+    return res.json() as Promise<T>;
+  } finally {
+    stopLoading();
+  }
 }
 
 export async function postTransactionIdempotent(

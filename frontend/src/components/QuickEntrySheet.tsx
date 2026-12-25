@@ -1,15 +1,20 @@
 import React, { useEffect, useState } from "react";
-import { ArrowLeftRight, Camera, Sparkles, X, Zap } from "lucide-react";
+import { ArrowLeftRight, Camera, ChevronRight, Loader2, Sparkles, X, Zap } from "lucide-react";
+import { notifyFeedback } from "../lib/feedback";
 import {
+  CategoryDetail,
   fetchCategories,
+  fetchCategoryDetails,
   fetchPreferences,
-  fetchSubcategories,
   fetchWallets,
   formatIDR,
   postTransactionIdempotent,
-  SubcategoryItem,
   WalletBalance,
 } from "../lib/api";
+import { CategoryPickerPage } from "./CategoryPickerPage";
+import { CategoryIcon } from "./CategoryVisuals";
+import { WalletPickerPage } from "./WalletPickerPage";
+import { WalletIcon } from "./WalletVisuals";
 import {
   getLastTransferTarget,
   getLastWallet,
@@ -96,8 +101,9 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
   accountId,
 }) => {
   const [walletItems, setWalletItems] = useState<WalletBalance[]>([]);
+  const [catDetails, setCatDetails] = useState<CategoryDetail[]>([]);
   const [categories, setCategories] = useState<string[]>(["Makan", "Transportasi", "Belanja", "Others"]);
-  const [subcategories, setSubcategories] = useState<SubcategoryItem[]>([]);
+  const [pickerView, setPickerView] = useState<null | "wallet-src" | "wallet-dst" | "category">(null);
   const [txType, setTxType] = useState<"Expense" | "Income" | "Transfer">("Expense");
   const [naturalText, setNaturalText] = useState("");
   const [amount, setAmount] = useState("25000");
@@ -117,10 +123,14 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
   useEffect(() => {
     if (!open) return;
     setErr(null);
+    setPickerView(null);
     fetchWallets(true, false, accountId)
       .then((ws) => {
         if (ws.length > 0) setWalletItems(ws);
       })
+      .catch(() => {});
+    fetchCategoryDetails("Semua")
+      .then((cds) => setCatDetails(cds.details || []))
       .catch(() => {});
     fetchCategories(false)
       .then((cs) => {
@@ -132,18 +142,37 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
       .catch(() => {});
   }, [open, accountId]);
 
-  useEffect(() => {
-    if (!open || !category || txType === "Transfer") {
-      setSubcategories([]);
-      setSubcategory("");
-      return;
-    }
-    fetchSubcategories(category)
-      .then((subs) => setSubcategories(subs))
-      .catch(() => setSubcategories([]));
-  }, [open, category, txType]);
-
   if (!open) return null;
+
+  const mergedCategories: CategoryDetail[] = (() => {
+    const byName = new Map<string, CategoryDetail>();
+    for (const c of catDetails) byName.set(c.name, c);
+    for (const name of categories) {
+      if (!byName.has(name)) {
+        byName.set(name, {
+          name,
+          color: "#0F766E",
+          icon: "tag",
+          type: name === "Savings Interest" ? "INCOME" : "EXPENSE",
+          subcategories: [],
+          tx_count: 0,
+          expense_count: 0,
+          income_count: 0,
+          total_expense: 0,
+          total_income: 0,
+          net_amount: 0,
+          expense_share_pct: 0,
+          rule_count: 0,
+          is_deletable: false,
+        });
+      }
+    }
+    return Array.from(byName.values());
+  })();
+
+  const srcWalletObj = walletItems.find((w) => w.name === srcWallet);
+  const dstWalletObj = walletItems.find((w) => w.name === dstWallet);
+  const selectedCatObj = mergedCategories.find((c) => c.name === category);
 
   const handleApplyNatural = () => {
     const parsed = parseQuickText(naturalText, wallets);
@@ -194,18 +223,81 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
       setCategory("");
       setSubcategory("");
       setFeeEnabled(false);
-      onSuccess(
-        res.queued
-          ? "Offline: transaksi masuk Offline Queue & akan sync otomatis."
-          : `Tersimpan! ${txType} ${formatIDR(amt)} (${walletRaw})`
-      );
+      const doneMsg = res.queued
+        ? "Offline: transaksi masuk Offline Queue & akan sync otomatis."
+        : `Tersimpan! ${txType} ${formatIDR(amt)} (${walletRaw})`;
+      notifyFeedback(res.queued ? "info" : "success", doneMsg);
+      onSuccess(doneMsg);
       onClose();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Gagal menyimpan.");
+      const msg = error instanceof Error ? error.message : "Gagal menyimpan.";
+      setErr(msg);
+      notifyFeedback("error", msg);
     } finally {
       setBusy(false);
     }
   };
+
+  if (pickerView === "wallet-src" || pickerView === "wallet-dst") {
+    const selectedName = pickerView === "wallet-src" ? srcWallet : dstWallet;
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4"
+        onClick={onClose}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-slate-50 p-3 pb-6 shadow-2xl sm:rounded-2xl"
+        >
+          <WalletPickerPage
+            title={pickerView === "wallet-dst" ? "Pilih Dompet Tujuan" : "Select wallet"}
+            wallets={walletItems}
+            selectedWallet={selectedName}
+            onSelect={(name) => {
+              if (pickerView === "wallet-src") {
+                setSrcWallet(name);
+                setLastWallet(name);
+              } else {
+                setDstWallet(name);
+                setLastTransferTarget(name);
+              }
+              setPickerView(null);
+            }}
+            onBack={() => setPickerView(null)}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (pickerView === "category") {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4"
+        onClick={onClose}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-slate-50 p-3 pb-6 shadow-2xl sm:rounded-2xl"
+        >
+          <CategoryPickerPage
+            title="Select Category"
+            categories={mergedCategories}
+            selectedCategory={category}
+            selectedSubcategory={subcategory}
+            initialTab={txType === "Income" ? "INCOME" : "EXPENSE"}
+            allowSubcategories
+            onSelect={(catName, subName) => {
+              setCategory(catName);
+              setSubcategory(subName);
+              setPickerView(null);
+            }}
+            onBack={() => setPickerView(null)}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -318,32 +410,28 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
           </div>
         </div>
 
-        {/* Wallets */}
+        {/* Wallets & Category */}
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="mb-0.5 block text-[11px] font-semibold text-slate-600">
               {txType === "Transfer" ? "Dari Dompet" : "Dompet"}
             </label>
-            <select
-              value={srcWallet}
-              onChange={(e) => {
-                setSrcWallet(e.target.value);
-                setLastWallet(e.target.value);
-              }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+            <button
+              type="button"
+              onClick={() => setPickerView("wallet-src")}
+              className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-left text-xs transition hover:bg-slate-50"
             >
-              {walletItems.length > 0
-                ? walletItems.map((w) => (
-                    <option key={w.id} value={w.name}>
-                      {w.name} ({formatIDR(w.balance)})
-                    </option>
-                  ))
-                : wallets.map((w) => (
-                    <option key={w} value={w}>
-                      {w}
-                    </option>
-                  ))}
-            </select>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white"
+                  style={{ backgroundColor: srcWalletObj?.color || "#0F766E" }}
+                >
+                  <WalletIcon icon={srcWalletObj?.icon || "wallet"} className="h-3 w-3" />
+                </span>
+                <span className="truncate font-semibold text-slate-900">{srcWallet}</span>
+              </span>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            </button>
           </div>
           {txType === "Transfer" ? (
             <div>
@@ -361,68 +449,69 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
                   <ArrowLeftRight className="h-3 w-3" /> Tukar
                 </button>
               </div>
-              <select
-                value={dstWallet}
-                onChange={(e) => {
-                  setDstWallet(e.target.value);
-                  setLastTransferTarget(e.target.value);
-                }}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+              <button
+                type="button"
+                onClick={() => setPickerView("wallet-dst")}
+                className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-left text-xs transition hover:bg-slate-50"
               >
-                {walletItems.length > 0
-                  ? walletItems.map((w) => (
-                      <option key={w.id} value={w.name}>
-                        {w.name} ({formatIDR(w.balance)})
-                      </option>
-                    ))
-                  : wallets.map((w) => (
-                      <option key={w} value={w}>
-                        {w}
-                      </option>
-                    ))}
-              </select>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white"
+                    style={{ backgroundColor: dstWalletObj?.color || "#0F766E" }}
+                  >
+                    <WalletIcon icon={dstWalletObj?.icon || "wallet"} className="h-3 w-3" />
+                  </span>
+                  <span className="truncate font-semibold text-slate-900">{dstWallet}</span>
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              </button>
             </div>
           ) : (
             <div>
-              <label className="mb-0.5 block text-[11px] font-semibold text-slate-600">
-                Kategori
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+              <div className="mb-0.5 flex items-center justify-between">
+                <label className="text-[11px] font-semibold text-slate-600">
+                  Kategori
+                </label>
+                {category && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategory("");
+                      setSubcategory("");
+                    }}
+                    className="text-[10px] font-semibold text-teal-700 hover:underline"
+                  >
+                    Auto
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPickerView("category")}
+                className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-left text-xs transition hover:bg-slate-50"
               >
-                <option value="">Auto-Rule Memo</option>
-                {categories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {category ? (
+                    <>
+                      <span
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white"
+                        style={{ backgroundColor: selectedCatObj?.color || "#0F766E" }}
+                      >
+                        <CategoryIcon icon={selectedCatObj?.icon || "tag"} className="h-3 w-3" />
+                      </span>
+                      <span className="truncate font-semibold text-slate-900">
+                        {subcategory ? `${category} › ${subcategory}` : category}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="truncate font-medium text-slate-500">Auto-Rule Memo</span>
+                  )}
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              </button>
             </div>
           )}
         </div>
-
-        {/* Subcategory picker when category has subcategories */}
-        {txType !== "Transfer" && subcategories.length > 0 && (
-          <div>
-            <label className="mb-0.5 block text-[11px] font-semibold text-slate-600">
-              Subkategori
-            </label>
-            <select
-              value={subcategory}
-              onChange={(e) => setSubcategory(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
-            >
-              <option value="">— Tanpa subkategori —</option>
-              {subcategories.map((s) => (
-                <option key={s.id} value={s.name}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
 
         {/* Transfer Fee toggle & input */}
         {txType === "Transfer" && (
@@ -491,9 +580,10 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
           <button
             type="submit"
             disabled={busy}
-            className="flex-1 rounded-lg bg-teal-700 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-60"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-teal-700 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-60"
           >
-            {busy ? "Menyimpan..." : "Simpan Cepat"}
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+            <span>{busy ? "Menyimpan..." : "Simpan Cepat"}</span>
           </button>
         </div>
       </form>

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Plus, RotateCcw, Trash2 } from "lucide-react";
 import { apiFetch, DebtItem, DebtsSummary, fetchWallets, formatIDR } from "../lib/api";
+import { notifyFeedback } from "../lib/feedback";
 import { confirmIfDirty, useFormDraft } from "../lib/useFormDraft";
 
 const DEBT_BADGE: Record<string, string> = {
@@ -92,10 +93,14 @@ export const Debts: React.FC = () => {
         }),
       });
       clearDebtDraft();
-      setMsg("Catatan hutang/piutang berhasil ditambahkan.");
+      const okMsg = "Catatan hutang/piutang berhasil ditambahkan.";
+      setMsg(okMsg);
+      notifyFeedback("success", okMsg);
       await loadDebts(filterType);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyimpan catatan.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menyimpan catatan.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -117,24 +122,30 @@ export const Debts: React.FC = () => {
           }),
         }
       );
-      setMsg(
+      const okMsg =
         `Pembayaran tercatat. Status: ${res.debt.status}, Sisa: ${formatIDR(res.debt.remaining_amount)}` +
-          (res.transaction_id ? ` (terhubung ke Transaksi #${res.transaction_id})` : "")
-      );
+        (res.transaction_id ? ` (terhubung ke Transaksi #${res.transaction_id})` : "");
+      setMsg(okMsg);
+      notifyFeedback("success", okMsg);
       setPayingDebt(null);
       setPayDirty(false);
       await loadDebts(filterType);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mencatat pembayaran.");
+      const eMsg = err instanceof Error ? err.message : "Gagal mencatat pembayaran.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
   const handleDelete = async (id: number) => {
     try {
       await apiFetch(`/api/debts/${id}`, { method: "DELETE" });
+      notifyFeedback("success", "Catatan hutang/piutang dihapus.");
       await loadDebts(filterType);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menghapus catatan.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menghapus catatan.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 

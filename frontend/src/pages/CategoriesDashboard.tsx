@@ -15,6 +15,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { CategoryPickerPage } from "../components/CategoryPickerPage";
+import { notifyFeedback } from "../lib/feedback";
 import {
   CATEGORY_ICON_GROUPS,
   CATEGORY_ICON_TEMPLATES,
@@ -87,6 +89,7 @@ export const CategoriesDashboard: React.FC<{
   // Selected category detail / transactions sub-page
   const [selectedCatName, setSelectedCatName] = useState<string | null>(null);
   const [catView, setCatView] = useState<"detail" | "transactions">("detail");
+  const [catPickerOpen, setCatPickerOpen] = useState(false);
   const [selectedWalletFilter, setSelectedWalletFilter] = useState<string | null>(null);
   const [catTxs, setCatTxs] = useState<TransactionRow[]>([]);
   const [txLoading, setTxLoading] = useState(false);
@@ -161,17 +164,22 @@ export const CategoriesDashboard: React.FC<{
   const [editorDirty, setEditorDirty] = useState(false);
 
   useEffect(() => {
-    if (editorMode !== "closed" || selectedCatName) {
+    if (editorMode !== "closed" || selectedCatName || catPickerOpen) {
       try {
         window.history.pushState({ mcCatSub: true }, "");
       } catch {
         // ignore
       }
     }
-  }, [editorMode, selectedCatName, catView]);
+  }, [editorMode, selectedCatName, catView, catPickerOpen]);
 
   useEffect(() => {
     const onBack = (e: Event) => {
+      if (catPickerOpen) {
+        e.preventDefault();
+        setCatPickerOpen(false);
+        return;
+      }
       if (editorMode !== "closed") {
         e.preventDefault();
         closeEditorWithConfirm();
@@ -190,7 +198,7 @@ export const CategoriesDashboard: React.FC<{
     window.addEventListener("mc-back", onBack);
     return () => window.removeEventListener("mc-back", onBack);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editorMode, selectedCatName, catView, editorDirty, cName, cKeywords, cColor, cIcon]);
+  }, [editorMode, selectedCatName, catView, catPickerOpen, editorDirty, cName, cKeywords, cColor, cIcon]);
 
   useEffect(() => {
     if (!periodMenuOpen) return;
@@ -458,8 +466,11 @@ export const CategoriesDashboard: React.FC<{
           : prev
       );
       await loadAll(period);
+      notifyFeedback("success", `Subkategori "${item.name}" ditambahkan.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menambah subkategori.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menambah subkategori.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     } finally {
       setSubBusy(false);
     }
@@ -480,8 +491,11 @@ export const CategoriesDashboard: React.FC<{
           : prev
       );
       await loadAll(period);
+      notifyFeedback("success", "Subkategori berhasil dihapus.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menghapus subkategori.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menghapus subkategori.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     } finally {
       setSubBusy(false);
     }
@@ -512,20 +526,26 @@ export const CategoriesDashboard: React.FC<{
         } catch {
           // ignore
         }
-        setMsg(`Kategori "${res.category}" ditambahkan dengan warna & icon pilihan.`);
+        const okMsg = `Kategori "${res.category}" ditambahkan dengan warna & icon pilihan.`;
+        setMsg(okMsg);
+        notifyFeedback("success", okMsg);
       } else if (editorMode === "edit" && editingCat) {
         await updateCategoryStyle(editingCat.name, {
           color: normalizedHex,
           icon: cIcon,
           type: cType,
         });
-        setMsg(`Tampilan kategori "${editingCat.name}" disimpan.`);
+        const okMsg = `Tampilan kategori "${editingCat.name}" disimpan.`;
+        setMsg(okMsg);
+        notifyFeedback("success", okMsg);
       }
       setEditorDirty(false);
       setEditorMode("closed");
       await loadAll(period);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyimpan kategori.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menyimpan kategori.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -536,14 +556,17 @@ export const CategoriesDashboard: React.FC<{
       const res = await deleteCategory(c.name);
       if (selectedCatName === c.name) setSelectedCatName(null);
       if (editingCat?.name === c.name) setEditorMode("closed");
-      setMsg(
+      const okMsg =
         res.in_use_transactions > 0
           ? `Aturan "${c.name}" dihapus (${res.in_use_transactions} transaksi historis tetap menggunakan label tersebut).`
-          : `Kategori "${c.name}" dihapus.`
-      );
+          : `Kategori "${c.name}" dihapus.`;
+      setMsg(okMsg);
+      notifyFeedback("success", okMsg);
       await loadAll(period);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menghapus kategori.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menghapus kategori.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -574,11 +597,15 @@ export const CategoriesDashboard: React.FC<{
           priority: 15,
         }),
       });
-      setMsg(`Aturan kata kunci "${newRuleKw.trim()}" -> ${newRuleCat} ditambahkan.`);
+      const okMsg = `Aturan kata kunci "${newRuleKw.trim()}" -> ${newRuleCat} ditambahkan.`;
+      setMsg(okMsg);
+      notifyFeedback("success", okMsg);
       setNewRuleKw("");
       await loadAll(period);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menambah aturan.");
+      const eMsg = err instanceof Error ? err.message : "Gagal menambah aturan.";
+      setError(eMsg);
+      notifyFeedback("error", eMsg);
     }
   };
 
@@ -1042,6 +1069,24 @@ export const CategoriesDashboard: React.FC<{
     );
   }
 
+  if (catPickerOpen && selectedCatObj) {
+    return (
+      <CategoryPickerPage
+        title="Pilih Kategori"
+        categories={categories}
+        selectedCategory={selectedCatObj.name}
+        initialTab={selectedCatObj.type === "INCOME" ? "INCOME" : "EXPENSE"}
+        allowSubcategories={false}
+        onSelect={(catName) => {
+          setSelectedCatName(catName);
+          setTxSearch("");
+          setCatPickerOpen(false);
+        }}
+        onBack={() => setCatPickerOpen(false)}
+      />
+    );
+  }
+
   /* -------------------- Page: Category "Lihat Semua" (Dashboard-like) -------------------- */
   if (selectedCatObj && catView === "transactions") {
     const accent = selectedCatObj.color || "#0F766E";
@@ -1057,29 +1102,21 @@ export const CategoriesDashboard: React.FC<{
             Kembali ke Detail {selectedCatObj.name}
           </button>
 
-          <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCatPickerOpen(true)}
+            aria-label="Ganti kategori"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50"
+          >
             <span
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-white"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-white"
               style={{ backgroundColor: accent }}
             >
-              <CategoryIcon icon={selectedCatObj.icon} className="h-4 w-4" />
+              <CategoryIcon icon={selectedCatObj.icon} className="h-3.5 w-3.5" />
             </span>
-            <select
-              value={selectedCatObj.name}
-              onChange={(e) => {
-                setSelectedCatName(e.target.value);
-                setTxSearch("");
-              }}
-              aria-label="Ganti kategori"
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800"
-            >
-              {categories.map((c) => (
-                <option key={c.name} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
+            <span>{selectedCatObj.name}</span>
+            <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+          </button>
         </div>
 
         {/* Period Stepper & Mode Filter */}
@@ -1440,18 +1477,15 @@ export const CategoriesDashboard: React.FC<{
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                   Kategori
                 </div>
-                <select
-                  value={selectedCatObj.name}
-                  onChange={(e) => setSelectedCatName(e.target.value)}
+                <button
+                  type="button"
+                  onClick={() => setCatPickerOpen(true)}
                   aria-label="Ganti kategori"
-                  className="mt-0.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-base font-extrabold text-slate-900"
+                  className="mt-0.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-base font-extrabold text-slate-900 hover:bg-slate-50"
                 >
-                  {categories.map((c) => (
-                    <option key={c.name} value={c.name}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  <span>{selectedCatObj.name}</span>
+                  <ChevronDown className="h-4 w-4 text-slate-400" />
+                </button>
               </div>
             </div>
 

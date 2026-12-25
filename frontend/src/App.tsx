@@ -24,6 +24,7 @@ import {
   WifiOff,
   Zap,
 } from "lucide-react";
+import { FeedbackHost } from "./components/FeedbackHost";
 import { QuickEntrySheet } from "./components/QuickEntrySheet";
 import {
   AccountItem,
@@ -481,16 +482,24 @@ function AppShell() {
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <img
-              src="/icons/icon-192.png"
-              alt="Money Compass"
-              className="h-9 w-9 shrink-0 rounded-lg object-cover"
-            />
+            <button
+              type="button"
+              onClick={() => navigateTab(preferences.startup_screen || "dashboard")}
+              title="Ke Dashboard Utama"
+              aria-label="Ke Dashboard Utama"
+              className="flex items-center gap-2.5 rounded-lg text-left transition hover:opacity-85 active:scale-[0.99]"
+            >
+              <img
+                src="/icons/icon-192.png"
+                alt="Money Compass"
+                className="h-9 w-9 shrink-0 rounded-lg object-cover"
+              />
+              <h1 className="text-base font-bold leading-tight text-slate-900">
+                Money Compass
+              </h1>
+            </button>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold leading-tight text-slate-900">
-                  Money Compass
-                </h1>
                 {accounts.length > 0 && (
                   <div ref={accMenuRef} className="relative">
                     <button
@@ -724,6 +733,8 @@ function AppShell() {
           </div>
         </div>
       </header>
+
+      <FeedbackHost />
 
       {(quickOcrToast || syncNotice) && (
         <div className="mx-auto max-w-7xl px-4 pt-3">
