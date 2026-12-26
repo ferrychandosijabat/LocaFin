@@ -24,6 +24,7 @@ DEFAULT_PREFERENCES: dict[str, str] = {
     "smart_reminder": "1",
     "income_color": "#059669",
     "expense_color": "#DC2626",
+    "accent_color": "teal",
     "keyboard_zero_mode": "none",
     "currency": "IDR",
     "currency_format": "Rp 1.000.000",
@@ -1860,6 +1861,7 @@ def get_preferences(db_path: Path | str | None = None) -> dict[str, Any]:
         "smart_reminder": raw.get("smart_reminder", "1") == "1",
         "income_color": raw.get("income_color", "#059669"),
         "expense_color": raw.get("expense_color", "#DC2626"),
+        "accent_color": raw.get("accent_color", "teal") if raw.get("accent_color") in ("teal", "blue", "indigo", "emerald", "violet", "rose", "amber") else "teal",
         "keyboard_zero_mode": raw.get("keyboard_zero_mode", "none") if raw.get("keyboard_zero_mode") in ("none", "000") else "none",
         "currency": raw.get("currency", "IDR") or "IDR",
         "currency_format": raw.get("currency_format", "Rp 1.000.000"),
@@ -1883,6 +1885,9 @@ def update_preferences(
                 val_str = str(min(28, max(1, int(v))))
             elif k in ("income_color", "expense_color"):
                 val_str = normalize_wallet_color(str(v), fallback=DEFAULT_PREFERENCES[k])
+            elif k == "accent_color":
+                raw_acc = str(v).strip().lower()
+                val_str = raw_acc if raw_acc in ("teal", "blue", "indigo", "emerald", "violet", "rose", "amber") else "teal"
             else:
                 val_str = str(v).strip()
             conn.execute(

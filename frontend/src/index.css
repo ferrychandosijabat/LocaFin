@@ -2,6 +2,24 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --accent-50: #f0fdfa;
+  --accent-100: #ccfbf1;
+  --accent-200: #99f6e4;
+  --accent-300: #5eead4;
+  --accent-400: #2dd4bf;
+  --accent-500: #14b8a6;
+  --accent-600: #0d9488;
+  --accent-700: #0f766e;
+  --accent-800: #115e59;
+  --accent-900: #134e4a;
+  --accent-dark-text: #5eead4;
+  --accent-dark-bg50: rgba(15, 118, 110, 0.2);
+  --accent-dark-bg100: rgba(15, 118, 110, 0.3);
+  --accent-dark-border: rgba(45, 212, 191, 0.35);
+  --accent-dark-hover50: rgba(15, 118, 110, 0.28);
+}
+
 @layer base {
   html {
     scrollbar-gutter: stable;
@@ -68,11 +86,11 @@
 
 .dark .bg-teal-50,
 .dark .bg-teal-50\/70 {
-  background-color: rgba(15, 118, 110, 0.2) !important;
+  background-color: var(--accent-dark-bg50) !important;
 }
 
 .dark .bg-teal-100 {
-  background-color: rgba(15, 118, 110, 0.3) !important;
+  background-color: var(--accent-dark-bg100) !important;
 }
 
 .dark .bg-red-50 {
@@ -123,7 +141,7 @@
 .dark .text-teal-900,
 .dark .text-teal-800,
 .dark .text-teal-700 {
-  color: #5eead4 !important;
+  color: var(--accent-dark-text) !important;
 }
 
 .dark .text-emerald-800,
@@ -165,7 +183,7 @@
 .dark .border-teal-200,
 .dark .border-teal-300,
 .dark .border-teal-400 {
-  border-color: rgba(45, 212, 191, 0.35) !important;
+  border-color: var(--accent-dark-border) !important;
 }
 
 .dark .border-red-300 {
@@ -192,9 +210,28 @@
 }
 
 .dark .hover\:bg-teal-50:hover {
-  background-color: rgba(15, 118, 110, 0.28) !important;
+  background-color: var(--accent-dark-hover50) !important;
 }
 
 .dark .hover\:bg-red-50:hover {
   background-color: rgba(185, 28, 28, 0.28) !important;
 }
+
+/* Dynamic Accent Color mapping for primary teal utility classes */
+.bg-teal-50 { background-color: var(--accent-50); }
+.bg-teal-100 { background-color: var(--accent-100); }
+.bg-teal-600 { background-color: var(--accent-600); }
+.bg-teal-700 { background-color: var(--accent-700); }
+.bg-teal-800 { background-color: var(--accent-800); }
+.text-teal-600 { color: var(--accent-600); }
+.text-teal-700 { color: var(--accent-700); }
+.text-teal-800 { color: var(--accent-800); }
+.text-teal-900 { color: var(--accent-900); }
+.border-teal-200 { border-color: var(--accent-200); }
+.border-teal-300 { border-color: var(--accent-300); }
+.border-teal-600 { border-color: var(--accent-600); }
+.border-teal-700 { border-color: var(--accent-700); }
+.hover\:bg-teal-50:hover { background-color: var(--accent-50); }
+.hover\:bg-teal-100:hover { background-color: var(--accent-100); }
+.hover\:bg-teal-800:hover { background-color: var(--accent-800); }
+.focus\:border-teal-700:focus { border-color: var(--accent-700); }

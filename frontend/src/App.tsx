@@ -92,7 +92,7 @@ const DEFAULT_PREFS: Preferences = {
 const STAGING_SESSION_KEY = "lokafin_draft_staging_session";
 
 function AppShell() {
-  const { isDark, toggleTheme } = useTheme();
+  const { isDark, toggleTheme, setAccent } = useTheme();
   const [reviewMode, setReviewMode] = useReviewMode();
   const [quickOpen, setQuickOpen] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -199,6 +199,9 @@ function AppShell() {
         setActiveAccountId((prev) => (prev !== null && accs.some((a) => a.id === prev) ? prev : defAcc.id));
       }
       setPreferences(prefs);
+      if (prefs.accent_color) {
+        setAccent(prefs.accent_color);
+      }
       if (prefs.startup_screen && prefs.startup_screen !== "transaction") {
         const mapped = prefs.startup_screen === "dashboard" ? "dashboard" : prefs.startup_screen;
         if (["calendar", "statistic", "wallets"].includes(mapped)) {

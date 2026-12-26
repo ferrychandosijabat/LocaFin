@@ -26,6 +26,7 @@ import {
   updateAccountApi,
 } from "../lib/api";
 import { useTheme } from "../lib/theme";
+import { ACCENT_PRESETS } from "../lib/accent";
 import { notifyFeedback } from "../lib/feedback";
 
 interface SettingsHubProps {
@@ -56,7 +57,7 @@ export const SettingsHub: React.FC<SettingsHubProps> = ({
   onPreferencesChange,
   onNavigate,
 }) => {
-  const { isDark, toggleTheme } = useTheme();
+  const { isDark, toggleTheme, accent, setAccent } = useTheme();
   const [newAccName, setNewAccName] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -396,6 +397,33 @@ export const SettingsHub: React.FC<SettingsHubProps> = ({
                   );
                 })}
               </div>
+            </div>
+          </div>
+
+          <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+            <span className="text-xs font-semibold text-slate-700">Warna Aksen Aplikasi</span>
+            <div className="flex flex-wrap items-center gap-2">
+              {ACCENT_PRESETS.map((p) => {
+                const active = accent === p.key;
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    title={p.label}
+                    aria-label={`Warna aksen ${p.label}`}
+                    onClick={() => {
+                      setAccent(p.key);
+                      patchPref({ accent_color: p.key });
+                    }}
+                    className={`h-6 w-6 rounded-full border-2 transition ${
+                      active
+                        ? "scale-110 border-slate-900 ring-2 ring-slate-300"
+                        : "border-white shadow-sm hover:scale-105"
+                    }`}
+                    style={{ backgroundColor: p.swatch }}
+                  />
+                );
+              })}
             </div>
           </div>
         </div>

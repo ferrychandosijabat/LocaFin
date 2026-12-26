@@ -67,6 +67,7 @@ export interface Preferences {
   smart_reminder: boolean;
   income_color: string;
   expense_color: string;
+  accent_color?: string;
   keyboard_zero_mode: "none" | "000";
   currency: string;
   currency_format: string;
