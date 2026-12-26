@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ArrowLeftRight, Camera, ChevronRight, Loader2, Sparkles, X, Zap } from "lucide-react";
 import { notifyFeedback } from "../lib/feedback";
+import { formatNowDisplay, mergeCategoriesWithDetails } from "../lib/formatters";
 import {
   CategoryDetail,
   fetchCategories,
@@ -28,16 +29,6 @@ const QUICK_AMOUNTS = [
   { label: "50rb", value: 50000 },
   { label: "100rb", value: 100000 },
 ] as const;
-
-function formatNowDisplay(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const h = d.getHours() % 12 || 12;
-  const min = String(d.getMinutes()).padStart(2, "0");
-  const ampm = d.getHours() < 12 ? "AM" : "PM";
-  return `${mm}/${dd}/${d.getFullYear()}, ${h}:${min} ${ampm}`;
-}
 
 export function parseQuickText(
   raw: string,
@@ -144,31 +135,7 @@ export const QuickEntrySheet: React.FC<QuickEntrySheetProps> = ({
 
   if (!open) return null;
 
-  const mergedCategories: CategoryDetail[] = (() => {
-    const byName = new Map<string, CategoryDetail>();
-    for (const c of catDetails) byName.set(c.name, c);
-    for (const name of categories) {
-      if (!byName.has(name)) {
-        byName.set(name, {
-          name,
-          color: "#0F766E",
-          icon: "tag",
-          type: name === "Savings Interest" ? "INCOME" : "EXPENSE",
-          subcategories: [],
-          tx_count: 0,
-          expense_count: 0,
-          income_count: 0,
-          total_expense: 0,
-          total_income: 0,
-          net_amount: 0,
-          expense_share_pct: 0,
-          rule_count: 0,
-          is_deletable: false,
-        });
-      }
-    }
-    return Array.from(byName.values());
-  })();
+  const mergedCategories = mergeCategoriesWithDetails(catDetails, categories);
 
   const srcWalletObj = walletItems.find((w) => w.name === srcWallet);
   const dstWalletObj = walletItems.find((w) => w.name === dstWallet);

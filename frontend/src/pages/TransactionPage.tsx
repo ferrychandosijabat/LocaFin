@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { notifyFeedback } from "../lib/feedback";
+import { mergeCategoriesWithDetails } from "../lib/formatters";
 import { CategoryPickerPage } from "../components/CategoryPickerPage";
 import {
   CATEGORY_ICON_TEMPLATES,
@@ -452,33 +453,10 @@ export const TransactionPage: React.FC<TransactionPageProps> = ({
     [wallets]
   );
 
-  const mergedCategories = useMemo<CategoryDetail[]>(() => {
-    const byName = new Map<string, CategoryDetail>();
-    for (const c of catDetails) {
-      byName.set(c.name, c);
-    }
-    for (const name of categories) {
-      if (name !== "Transfer" && !byName.has(name)) {
-        byName.set(name, {
-          name,
-          color: "#0F766E",
-          icon: "tag",
-          type: "EXPENSE",
-          subcategories: [],
-          tx_count: 0,
-          expense_count: 0,
-          income_count: 0,
-          total_expense: 0,
-          total_income: 0,
-          net_amount: 0,
-          expense_share_pct: 0,
-          rule_count: 0,
-          is_deletable: false,
-        });
-      }
-    }
-    return Array.from(byName.values());
-  }, [catDetails, categories]);
+  const mergedCategories = useMemo<CategoryDetail[]>(
+    () => mergeCategoriesWithDetails(catDetails, categories, { excludeTransfer: false }),
+    [catDetails, categories]
+  );
 
   const srcWalletObj = activeWallets.find((w) => w.name === srcWallet);
   const dstWalletObj = activeWallets.find((w) => w.name === dstWallet);

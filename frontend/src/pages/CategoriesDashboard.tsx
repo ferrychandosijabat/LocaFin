@@ -1,11 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownRight,
   ArrowLeft,
   ArrowUpRight,
-  CalendarRange,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Palette,
   Plus,
@@ -24,7 +22,11 @@ import {
   CategoryIconGroup,
 } from "../components/CategoryVisuals";
 import { DailyTransactionList } from "../components/DailyTransactionList";
-import { stepMonthKey } from "../components/MonthHeaderBar";
+import {
+  PeriodCustomModal,
+  PeriodFilterBar,
+  usePeriodFilter,
+} from "../components/PeriodFilterBar";
 import { WalletIcon } from "../components/WalletVisuals";
 import {
   cardSurfaceStyle,
@@ -37,7 +39,6 @@ import {
   CategoryDetail,
   createCategory,
   createSubcategoryApi,
-  currentMonthKey,
   deleteCategory,
   deleteSubcategoryApi,
   fetchCategoryDetails,
@@ -48,13 +49,6 @@ import {
   updateCategoryStyle,
   WalletBalance,
 } from "../lib/api";
-import {
-  addDaysIso,
-  PERIOD_MODE_OPTIONS,
-  PeriodMode,
-  resolvePeriodWindow,
-  toIsoDateLocal,
-} from "../lib/period";
 import { useReviewMode } from "../lib/reviewMode";
 import { useTheme } from "../lib/theme";
 import { confirmIfDirty } from "../lib/useFormDraft";
@@ -97,57 +91,14 @@ export const CategoriesDashboard: React.FC<{
   const [txTypeFilter, setTxTypeFilter] = useState("Semua");
 
   // Category "Lihat Semua" period state
-  const [periodMode, setPeriodMode] = useState<PeriodMode>("Monthly");
-  const [activeMonth, setActiveMonth] = useState<string>(() => currentMonthKey());
-  const [anchorDate, setAnchorDate] = useState<string>(() => toIsoDateLocal(new Date()));
-  const [anchorQuarter, setAnchorQuarter] = useState<{ year: number; q: number }>(() => {
-    const now = new Date();
-    return { year: now.getFullYear(), q: Math.floor(now.getMonth() / 3) + 1 };
-  });
-  const [anchorYear, setAnchorYear] = useState<number>(() => new Date().getFullYear());
-  const [customRange, setCustomRange] = useState<{ start: string; end: string }>(() => ({
-    start: `${currentMonthKey()}-01`,
-    end: toIsoDateLocal(new Date()),
-  }));
-  const [periodMenuOpen, setPeriodMenuOpen] = useState(false);
-  const periodMenuRef = useRef<HTMLDivElement | null>(null);
-  const [customModalOpen, setCustomModalOpen] = useState(false);
-  const [draftStart, setDraftStart] = useState("");
-  const [draftEnd, setDraftEnd] = useState("");
-  const [customErr, setCustomErr] = useState<string | null>(null);
+  const periodState = usePeriodFilter({ preferences });
+  const { periodWindow } = periodState;
   const [periodTxs, setPeriodTxs] = useState<TransactionRow[]>([]);
   const [periodLoading, setPeriodLoading] = useState(false);
 
   const dateLocale = preferences?.language === "en" ? "en-US" : "id-ID";
   const incomeColor = preferences?.income_color || "#059669";
   const expenseColor = preferences?.expense_color || "#DC2626";
-
-  const periodWindow = useMemo(
-    () =>
-      resolvePeriodWindow({
-        mode: periodMode,
-        activeMonth,
-        anchorDate,
-        anchorQuarter,
-        anchorYear,
-        customRange,
-        firstDayOfMonth: preferences?.first_day_of_month ?? 1,
-        firstDayOfWeek:
-          preferences?.first_day_of_week === "Sunday" ? "Sunday" : "Monday",
-        locale: dateLocale,
-      }),
-    [
-      periodMode,
-      activeMonth,
-      anchorDate,
-      anchorQuarter,
-      anchorYear,
-      customRange,
-      preferences?.first_day_of_month,
-      preferences?.first_day_of_week,
-      dateLocale,
-    ]
-  );
 
   // Create / Customize Category Editor state
   const [editorMode, setEditorMode] = useState<"closed" | "create" | "edit">("closed");
@@ -199,20 +150,6 @@ export const CategoriesDashboard: React.FC<{
     return () => window.removeEventListener("mc-back", onBack);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editorMode, selectedCatName, catView, catPickerOpen, editorDirty, cName, cKeywords, cColor, cIcon]);
-
-  useEffect(() => {
-    if (!periodMenuOpen) return;
-    const onOutside = (e: MouseEvent) => {
-      if (
-        periodMenuRef.current &&
-        !periodMenuRef.current.contains(e.target as Node)
-      ) {
-        setPeriodMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onOutside);
-    return () => document.removeEventListener("mousedown", onOutside);
-  }, [periodMenuOpen]);
 
   // Persist create-category draft in localStorage while editing
   useEffect(() => {
@@ -355,18 +292,10 @@ export const CategoriesDashboard: React.FC<{
   }, [
     selectedCatName,
     catView,
-    periodMode,
-    activeMonth,
-    anchorDate,
-    anchorQuarter.year,
-    anchorQuarter.q,
-    anchorYear,
-    customRange.start,
-    customRange.end,
+    periodWindow.startDt,
+    periodWindow.endDt,
     txTypeFilter,
     selectedWalletFilter,
-    preferences?.first_day_of_month,
-    preferences?.first_day_of_week,
   ]);
 
   const filteredIcons = useMemo(() => {
@@ -689,65 +618,6 @@ export const CategoriesDashboard: React.FC<{
     }
     return { totalIn, totalOut, net: totalIn - totalOut };
   }, [periodTxs]);
-
-  const stepPeriod = (delta: -1 | 1) => {
-    if (periodMode === "Daily") {
-      setAnchorDate((d) => addDaysIso(d, delta));
-    } else if (periodMode === "Weekly") {
-      setAnchorDate((d) => addDaysIso(d, delta * 7));
-    } else if (periodMode === "Monthly") {
-      setActiveMonth((m) => stepMonthKey(m, delta));
-    } else if (periodMode === "Quarterly") {
-      setAnchorQuarter((cur) => {
-        let q = cur.q + delta;
-        let year = cur.year;
-        if (q < 1) {
-          q = 4;
-          year -= 1;
-        } else if (q > 4) {
-          q = 1;
-          year += 1;
-        }
-        return { year, q };
-      });
-    } else if (periodMode === "Yearly") {
-      setAnchorYear((y) => y + delta);
-    }
-  };
-
-  const resetPeriodToCurrent = () => {
-    const now = new Date();
-    setAnchorDate(toIsoDateLocal(now));
-    setActiveMonth(currentMonthKey());
-    setAnchorQuarter({
-      year: now.getFullYear(),
-      q: Math.floor(now.getMonth() / 3) + 1,
-    });
-    setAnchorYear(now.getFullYear());
-  };
-
-  const openCustomModal = () => {
-    setDraftStart(customRange.start);
-    setDraftEnd(customRange.end);
-    setCustomErr(null);
-    setPeriodMenuOpen(false);
-    setCustomModalOpen(true);
-  };
-
-  const applyCustomModal = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draftStart || !draftEnd) {
-      setCustomErr("Start date dan End date wajib diisi.");
-      return;
-    }
-    if (draftStart > draftEnd) {
-      setCustomErr("Start date tidak boleh lebih besar dari End date.");
-      return;
-    }
-    setCustomRange({ start: draftStart, end: draftEnd });
-    setPeriodMode("Custom");
-    setCustomModalOpen(false);
-  };
 
   if (editorMode !== "closed") {
     return (
@@ -1120,120 +990,9 @@ export const CategoriesDashboard: React.FC<{
         </div>
 
         {/* Period Stepper & Mode Filter */}
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              {periodWindow.canStep && (
-                <button
-                  type="button"
-                  onClick={() => stepPeriod(-1)}
-                  aria-label="Periode sebelumnya"
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-              )}
+        <PeriodFilterBar period={periodState} />
 
-              <div className="flex min-w-0 flex-1 flex-col items-center text-center">
-                <span className="truncate text-sm font-bold text-slate-900">
-                  {periodWindow.label}
-                </span>
-                {periodWindow.canStep && !periodWindow.isCurrent && (
-                  <button
-                    type="button"
-                    onClick={resetPeriodToCurrent}
-                    className="mt-0.5 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700 hover:bg-teal-100"
-                  >
-                    Sekarang
-                  </button>
-                )}
-                {periodMode === "Custom" && (
-                  <button
-                    type="button"
-                    onClick={openCustomModal}
-                    className="mt-0.5 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700 hover:bg-teal-100"
-                  >
-                    Ubah Tanggal
-                  </button>
-                )}
-              </div>
-
-              {periodWindow.canStep && (
-                <button
-                  type="button"
-                  onClick={() => stepPeriod(1)}
-                  aria-label="Periode berikutnya"
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-
-            <div ref={periodMenuRef} className="relative shrink-0">
-              <button
-                type="button"
-                aria-label="Pilih periode"
-                aria-expanded={periodMenuOpen}
-                onClick={() => setPeriodMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-              >
-                <CalendarRange className="h-3.5 w-3.5 shrink-0 text-teal-700" />
-                <span>{periodMode}</span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-              </button>
-
-              {periodMenuOpen && (
-                <div
-                  role="radiogroup"
-                  aria-label="Mode periode"
-                  className="absolute right-0 top-full z-40 mt-1.5 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
-                >
-                  {PERIOD_MODE_OPTIONS.map((opt) => {
-                    const selected = periodMode === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        onClick={() => {
-                          if (opt.value === "Custom") {
-                            openCustomModal();
-                          } else {
-                            setPeriodMode(opt.value);
-                            setPeriodMenuOpen(false);
-                          }
-                        }}
-                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
-                          selected
-                            ? "bg-teal-50 text-teal-900"
-                            : "text-slate-700 hover:bg-slate-100"
-                        }`}
-                      >
-                        <span
-                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
-                            selected ? "border-teal-700" : "border-slate-300"
-                          }`}
-                        >
-                          {selected && (
-                            <span className="h-2 w-2 rounded-full bg-teal-700" />
-                          )}
-                        </span>
-                        <span className="min-w-0 flex-1 leading-tight">
-                          <span className="block text-xs font-bold">{opt.label}</span>
-                          <span className="block text-[10px] text-slate-500">
-                            {opt.desc}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        {/* Overview Card for this Category */}
 
         {/* Overview Card for this Category */}
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -1348,78 +1107,7 @@ export const CategoriesDashboard: React.FC<{
           />
         )}
 
-        {customModalOpen && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-            onClick={() => setCustomModalOpen(false)}
-          >
-            <form
-              onSubmit={applyCustomModal}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-slate-900">
-                  Pilih Rentang Waktu
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setCustomModalOpen(false)}
-                  aria-label="Tutup"
-                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              {customErr && (
-                <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
-                  {customErr}
-                </div>
-              )}
-              <div className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Start Date
-                  </label>
-                  <input
-                    type="date"
-                    value={draftStart}
-                    onChange={(e) => setDraftStart(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    End Date
-                  </label>
-                  <input
-                    type="date"
-                    value={draftEnd}
-                    onChange={(e) => setDraftEnd(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    required
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setCustomModalOpen(false)}
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
-                >
-                  Terapkan
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
+        <PeriodCustomModal period={periodState} />
       </div>
     );
   }
