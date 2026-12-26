@@ -5,8 +5,8 @@
   "description": "Self-hosted offline-first money manager, OCR receipt & bank statement parser",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F8FAFC",
-  "theme_color": "#11615F",
+  "background_color": "#0F172A",
+  "theme_color": "#0F172A",
   "orientation": "portrait",
   "icons": [
     {

@@ -1,4 +1,4 @@
-const CACHE_NAME = "money-compass-v2-shell";
+const CACHE_NAME = "money-compass-v3-shell";
 const SHELL_URLS = [
   "/",
   "/index.html",
