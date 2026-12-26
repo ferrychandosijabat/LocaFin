@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
-import { AlertCircle, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { MonthHeaderBar } from "../components/MonthHeaderBar";
 import {
   apiFetch,
@@ -94,16 +94,6 @@ export const StatisticView: React.FC<StatisticViewProps> = ({
           </div>
         </div>
       </div>
-
-      {overview && overview.excluded_wallets.length > 0 && (
-        <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-          <div>
-            <span className="font-semibold">Dompet dikecualikan (⊖ / Archived):</span>{" "}
-            {overview.excluded_wallets.map((w) => `${w.name} (${formatIDR(w.balance)})`).join(", ")}.
-          </div>
-        </div>
-      )}
 
       {/* Expense Structure Donut */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">

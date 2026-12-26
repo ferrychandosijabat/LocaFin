@@ -351,24 +351,52 @@ export const SettingsHub: React.FC<SettingsHubProps> = ({
             </div>
           </div>
 
-          <div>
-            <label className="text-xs font-semibold text-slate-700">Income color</label>
-            <input
-              type="color"
-              value={preferences.income_color}
-              onChange={(e) => patchPref({ income_color: e.target.value })}
-              className="mt-0.5 h-9 w-full cursor-pointer rounded-lg border border-slate-300 p-0.5"
-            />
-          </div>
+          <div className="sm:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              <span className="text-xs font-semibold text-slate-700">Income color</span>
+              <div className="flex items-center gap-1.5">
+                {["#059669", "#0F766E", "#16A34A", "#0284C7", "#4F46E5"].map((hex) => {
+                  const active = preferences.income_color.toLowerCase() === hex.toLowerCase();
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => patchPref({ income_color: hex })}
+                      aria-label={`Income color ${hex}`}
+                      className={`h-6 w-6 rounded-full border-2 transition ${
+                        active
+                          ? "scale-110 border-slate-900 ring-2 ring-slate-300"
+                          : "border-white shadow-sm hover:scale-105"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
 
-          <div>
-            <label className="text-xs font-semibold text-slate-700">Expense color</label>
-            <input
-              type="color"
-              value={preferences.expense_color}
-              onChange={(e) => patchPref({ expense_color: e.target.value })}
-              className="mt-0.5 h-9 w-full cursor-pointer rounded-lg border border-slate-300 p-0.5"
-            />
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              <span className="text-xs font-semibold text-slate-700">Expense color</span>
+              <div className="flex items-center gap-1.5">
+                {["#DC2626", "#E11D48", "#EA580C", "#D97706", "#9333EA"].map((hex) => {
+                  const active = preferences.expense_color.toLowerCase() === hex.toLowerCase();
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => patchPref({ expense_color: hex })}
+                      aria-label={`Expense color ${hex}`}
+                      className={`h-6 w-6 rounded-full border-2 transition ${
+                        active
+                          ? "scale-110 border-slate-900 ring-2 ring-slate-300"
+                          : "border-white shadow-sm hover:scale-105"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
 
